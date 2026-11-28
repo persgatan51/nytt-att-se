@@ -8,7 +8,9 @@
       "Android: efter ett kort nätavbrott vid start fungerar appen som vanligt så fort nätet är tillbaka, i stället för att visa tomma listor.",
       "Android: delar du en YouTube-länk behöver den inte vänta på att TV:n svarar först.",
       "Android: om appen får problem flera gånger i rad visas en sida med ”Försök igen” i stället för att den startar om gång på gång.",
-      "Android: TV:n känns igen även om den får en ny adress i hemnätet, och ingen annan enhet kan låtsas vara din TV."
+      "Android: TV:n känns igen även om den får en ny adress i hemnätet, och ingen annan enhet kan låtsas vara din TV.",
+      "Bättre stöd för skärmläsare: sökfältet har en etikett, och statusrader och korta meddelanden (t.ex. ”Inga träffar”) läses upp.",
+      "Delade YouTube-länkar fastnar inte längre på ett nät som hänger."
     ]
   },
   {

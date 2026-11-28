@@ -209,7 +209,7 @@
     </div>
   </div>
   <div id="searchBar" class="row" style="display:none;padding-top:8px">
-    <input id="q" type="search" enterkeyhint="search" autocomplete="off" placeholder="Sök film, serie eller skådespelare">
+    <input id="q" type="search" enterkeyhint="search" autocomplete="off" placeholder="Sök film, serie eller skådespelare" aria-label="Sök film, serie eller skådespelare">
   </div>
 </header>
 
@@ -217,7 +217,7 @@
   <section id="pageNew" class="page open">
     <div id="ptr">↓ Dra för att uppdatera</div>
     <div id="forYou"></div>
-    <div id="status" class="msg">Laddar…</div>
+    <div id="status" class="msg" role="status" aria-live="polite">Laddar…</div>
     <div id="list"></div>
     <button id="btnMore" class="more" style="display:none">Visa äldre</button>
     <p class="tip" id="filterNote" style="text-align:center"></p>
@@ -270,7 +270,7 @@
 
   <section id="pageSearch" class="page">
     <div id="searchView" class="overlay">
-      <div id="searchStatus" class="msg">Sök på titel eller skådespelare.</div>
+      <div id="searchStatus" class="msg" role="status" aria-live="polite">Sök på titel eller skådespelare.</div>
       <div id="searchResults"></div>
     </div>
   </section>
@@ -366,6 +366,8 @@
   </div>
 </div></div></div>
 
+<!-- Finns från start (inte skapad vid första meddelandet), så att skärmläsare läser upp även det första. -->
+<div id="toast" role="status" aria-live="polite"></div>
 <script>
 const $ = id => document.getElementById(id);
 const COUNTRY = "se";
@@ -1258,7 +1260,7 @@ const APP_HOME = { netflix:"https://www.netflix.com/title", prime:"https://app.p
 
 function toast(msg){
   let t = $("toast");
-  if (!t){ t = document.createElement("div"); t.id="toast"; document.body.appendChild(t); }
+  if (!t){ t = document.createElement("div"); t.id="toast"; t.setAttribute("role", "status"); t.setAttribute("aria-live", "polite"); document.body.appendChild(t); }
   t.textContent = msg; t.classList.add("show");
   clearTimeout(toast.h); toast.h = setTimeout(()=>t.classList.remove("show"), 3500);
 }
@@ -3414,7 +3416,7 @@ function sharePick(results, q, year){
 }
 async function ytTitle(url){
   try{
-    const r = await fetch("https://www.youtube.com/oembed?format=json&url=" + encodeURIComponent(url));
+    const r = await net("https://www.youtube.com/oembed?format=json&url=" + encodeURIComponent(url), {}, "YouTube");   // med tidsgräns
     return r.ok ? cleanShareTitle((await r.json()).title) : null;
   }catch{ return null; }
 }

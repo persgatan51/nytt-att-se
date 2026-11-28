@@ -801,6 +801,19 @@ with sync_playwright() if False else __import__("playwright.sync_api", fromlist=
         cfg.services = old.filter(k => k !== 'netflix'); const b = await myServicesFor('movie/555002'); cfg.services = old; return [a, b]; }""")
     check(sv_ch[0] == ["netflix"] and sv_ch[1] == [], f"tjänsteuppslag följer ändrade Mina tjänster ({sv_ch})")
     check(pg.evaluate("bigCache.set('test|x', 1)") is True, "IndexedDB: sparande säger om det lyckades")
+    # Tillgänglighet: sökfältet har en etikett, och status och meddelanden läses upp av skärmläsare.
+    a11y = pg.evaluate("""() => [$('q').getAttribute('aria-label'), ...['status', 'searchStatus', 'toast'].map(id => $(id)?.getAttribute('role') + '/' + $(id)?.getAttribute('aria-live')),
+        document.querySelectorAll('#toast').length]""")
+    check(a11y == ["Sök film, serie eller skådespelare", "status/polite", "status/polite", "status/polite", 1], f"tillgänglighet: sökfält, status och meddelanden ({a11y})")
+    # YouTube-titeln för delningar hämtas med tidsgräns.
+    yt_hung = []
+    pg.route(re.compile(r"https://www\.youtube\.com/oembed.*"), lambda route: yt_hung.append(route))
+    ytt = pg.evaluate("""async () => { NET_TIMEOUT = 300; const t0 = Date.now(); const r = await ytTitle('https://youtu.be/x'); NET_TIMEOUT = 12000; return [r, Date.now() - t0 < 3000]; }""")
+    check(ytt == [None, True], f"dela: YouTube-uppslaget ger upp efter tidsgränsen ({ytt})")
+    for h in yt_hung:
+        try: h.abort()
+        except Exception: pass
+    pg.unroute(re.compile(r"https://www\.youtube\.com/oembed.*"))
     # Tryck på en bevakningsnotis i Android-appen öppnar titeln.
     tv.evaluate("closeSheets(); handleShared({ text:'https://www.themoviedb.org/movie/777', subject:'', src:'notif' })"); tv.wait_for_timeout(1200)
     check(tv.evaluate("$('detail').classList.contains('open') && $('detail').dataset.cur") == "movie/777", "notis: tryck öppnar titeln i detaljvyn")
