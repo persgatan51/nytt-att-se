@@ -1215,8 +1215,9 @@ async function renderSimilar(s, recs){
 }
 
 // Slår upp vilka av dina tjänster titlarna finns på (ett TMDB-anrop per titel, sparas i sessionen).
-async function fillServices(items){
-  for (let i = 0; i < items.length; i += 12)
+// alive() = om svaret fortfarande behövs (t.ex. att ingen ny sökning startat) – annars görs inga fler uppslag.
+async function fillServices(items, alive = () => true){
+  for (let i = 0; i < items.length && alive(); i += 12)
     await Promise.all(items.slice(i, i+12).map(async it => {
       try{
         for (const k of await myServicesFor(it.show.tmdbId)){
@@ -1679,7 +1680,7 @@ async function runSearch(q, pre){
       if (!out.children.length){ st.textContent = "Inget av det finns på dina tjänster."; st.style.display=""; }
     };
     draw(); redrawSearch = draw;
-    await fillServices(sections.flatMap(sec=>sec.items));
+    await fillServices(sections.flatMap(sec=>sec.items), () => seq === searchSeq);
     draw();
   }catch(e){ if (seq === searchSeq){ st.textContent = e.message; st.style.display=""; } }
 }
@@ -2174,9 +2175,18 @@ let alerts = store.get("alerts", []);   // { id, key, kind, text, t, item, done 
 function addAlert(a){
   if (alerts.some(x => x.id === a.id)) return false;
   alerts.unshift({ ...a, t:Date.now() });
-  alerts = alerts.slice(0, 40);
+  trimAlerts();
   return true;
 }
+// Högst 40 olästa larm (med titel). Borttagna larm sparas bara som id (högst 300), så att t.ex. "försvinner snart"
+// eller "säsong 3 kommer" inte dyker upp igen när många nya larm har trängt undan dem.
+function trimAlerts(){
+  const list = Array.isArray(alerts) ? alerts.filter(a => a && typeof a.id === "string") : [];
+  const open = list.filter(a => !a.done).slice(0, 40);
+  const done = list.filter(a => a.done).slice(0, 300).map(a => ({ id:a.id, t:a.t, done:true }));
+  alerts = [...open, ...done].sort((a, b) => (b.t || 0) - (a.t || 0));
+}
+trimAlerts();
 function renderAlerts(){
   const el = $("alerts"); if (!el) return;
   const list = alerts.filter(a => !a.done);
@@ -2184,7 +2194,7 @@ function renderAlerts(){
   if (!list.length){ el.innerHTML = `<p class="m">Inget nytt just nu.</p>`; return; }
   el.innerHTML = list.map(a => {
     const p = a.item && poster(a.item.show);
-    return `<div class="alert" data-aid="${esc(a.id)}">${p ? `<img src="${esc(p)}" alt="">` : ""}<div class="atxt">${esc(a.text)}</div><button data-adismiss="${esc(a.id)}" aria-label="Ta bort">✕</button></div>`;
+    return `<div class="alert" data-aid="${esc(a.id)}">${p ? `<img src="${esc(p)}" alt="">` : ""}<div class="atxt" role="button" tabindex="0">${esc(a.text)}</div><button data-adismiss="${esc(a.id)}" aria-label="Ta bort">✕</button></div>`;
   }).join("");
   el.querySelectorAll("[data-aid]").forEach(d => d.onclick = e => {
     if (e.target.closest("[data-adismiss]")) return;
@@ -2193,7 +2203,7 @@ function renderAlerts(){
   });
   el.querySelectorAll("[data-adismiss]").forEach(b => b.onclick = () => {
     const a = alerts.find(x => x.id === b.dataset.adismiss); if (a) a.done = true;
-    store.set("alerts", alerts); renderAlerts();
+    trimAlerts(); store.set("alerts", alerts); renderAlerts();
   });
 }
 function alertItem(item, svcs){
@@ -2905,8 +2915,18 @@ async function hhWants(h, force=false){
   const g = await r.json(), f = g.files?.[GIST_FILE];
   if (!f) throw new Error(`Koden för ${h.name} pekar inte på en lista från Nytt att se.`);
   const raw = safeUrl(f.raw_url);
-  const txt = f.truncated && raw.startsWith("https://gist.githubusercontent.com/") ? await (await net(raw, {}, "GitHub")).text() : f.content;
-  let all = {}; try{ all = JSON.parse(txt).marks || {}; }catch{}
+  // En trasig eller avkortad lista ger ett fel (och sparas inte), i stället för att se ut som en tom lista.
+  const unreadable = () => new Error(`Kunde inte läsa ${h.name}s lista just nu – försök igen senare.`);
+  let txt = f.content;
+  if (f.truncated){
+    if (!raw.startsWith("https://gist.githubusercontent.com/")) throw unreadable();
+    const rr = await net(raw, {}, "GitHub");
+    if (!rr.ok) throw unreadable();
+    txt = await rr.text();
+  }
+  let all;
+  try{ all = JSON.parse(txt).marks || {}; }catch{ throw unreadable(); }
+  if (!all || typeof all !== "object") throw unreadable();
   const wants = cleanWants(Object.fromEntries(Object.entries(all).filter(([, v]) => v && v.status === "want")));
   bigCache.set(key, { t:Date.now(), wants });
   return wants;
@@ -3032,11 +3052,25 @@ function renderHousehold(){
   };
 }
 
+// Länkar som fungerar som knappar (<a href="#">) säger "knapp" i skärmläsare, och mellanslag trycker på dem.
+// Larmens text (role="button") går att öppna med Enter och mellanslag.
+const BTN_LINK = 'a[href="#"]:not([role])';
+const markButtons = n => { if (n.nodeType !== 1) return; if (n.matches(BTN_LINK)) n.setAttribute("role", "button"); n.querySelectorAll(BTN_LINK).forEach(a => a.setAttribute("role", "button")); };
+markButtons(document.body);
+new MutationObserver(ms => { for (const m of ms) m.addedNodes.forEach(markButtons); }).observe(document.body, { childList:true, subtree:true });
+document.addEventListener("keydown", e => {
+  const t = e.target;
+  if (!(t instanceof Element) || e.ctrlKey || e.altKey || e.metaKey) return;
+  if ((e.key === " " && t.matches('a[role="button"], .atxt[role="button"]')) || (e.key === "Enter" && t.matches('.atxt[role="button"]'))){
+    e.preventDefault(); t.click();
+  }
+});
+
 // Bevakning: klockan högst upp
 function updateBell(n){ const b = $("bellBadge"); b.textContent = n; b.style.display = n ? "" : "none"; }
 $("btnBell").onclick = () => { renderAlerts(); renderFollows(); $("alertsSheet").classList.add("open"); };
 $("closeAlerts").onclick = e => { e.preventDefault(); closeTop(); };
-$("clearAlerts").onclick = e => { e.preventDefault(); alerts.forEach(a => a.done = true); store.set("alerts", alerts); renderAlerts(); };
+$("clearAlerts").onclick = e => { e.preventDefault(); alerts.forEach(a => a.done = true); trimAlerts(); store.set("alerts", alerts); renderAlerts(); };
 
 // Filter (bara fliken Nytt)
 function updateYearBtn(){

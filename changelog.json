@@ -1,5 +1,15 @@
 [
   {
+    "date": "2026-11-29",
+    "title": "🔔 Pålitligare bevakning och hushållslistor",
+    "changes": [
+      "Larm du tagit bort i bevakningen (t.ex. ”försvinner snart” eller ”säsong 3 kommer”) dyker inte upp igen, även när många nya larm har kommit.",
+      "Går någon i hushållets lista inte att läsa visas det, i stället för att det ser ut som att hen inte vill se något.",
+      "Sökningen blir snabbare när du skriver: en gammal sökning slutar leta efter tjänster så fort du skrivit vidare.",
+      "Bättre stöd för tangentbord och skärmläsare: knappar läses upp som knappar, mellanslag trycker på dem, och larmen går att öppna med Enter."
+    ]
+  },
+  {
     "date": "2026-11-28",
     "title": "🔧 Stabilare app och TV-anslutning",
     "changes": [

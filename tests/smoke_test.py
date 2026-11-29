@@ -28,6 +28,7 @@ def sa_show(i, t="movie"):
             "streamingOptions":{"se":[{"service":{"id":"netflix"},"type":"subscription","link":f"https://www.netflix.com/title/{i}"}]}}
 gist = {"content": None}
 HH_CODE = "abcdef0123456789abcdef0123456789"
+HH_BAD = "0123456789abcdef0123456789abcdef"   # en hushållslista som inte går att läsa
 calls = []
 
 def credit(i, kind, date, role, **kw):   # som TMDB: film har title/release_date, serie name/first_air_date
@@ -135,7 +136,9 @@ def github(route):
     r = route.request; m = r.method
     if m == "OPTIONS": return route.fulfill(status=204, headers={"access-control-allow-origin":"*","access-control-allow-headers":"*","access-control-allow-methods":"*"})
     h={"access-control-allow-origin":"*"}
-    if HH_CODE in r.url:
+    if HH_BAD in r.url:
+        body={"files":{"nytt-att-se.json":{"truncated":False,"content":'{"v":1,"marks":{"movie/1":'}}}
+    elif HH_CODE in r.url:
         body={"files":{"nytt-att-se.json":{"truncated":False,"content":json.dumps({"v":1,"marks":{
             "movie/705":{"status":"want","t":5,"item":{"show":{"showType":"movie","tmdbId":"movie/705","title":"Båda vill se","imageSet":{}},"added":{},"links":{}}},
             "movie/706":{"status":"want","t":6,"item":{"show":{"showType":"movie","tmdbId":"movie/706","title":"Anna vill se","imageSet":{}},"added":{"hbo":0},"links":{"hbo":"https://play.max.com/x"}}},
@@ -832,6 +835,31 @@ with sync_playwright() if False else __import__("playwright.sync_api", fromlist=
     kept = noidb.evaluate("[!!localStorage.getItem('meta'), meta['movie/1']?.lang || null]")
     check(kept == [True, "en"], f"meta: gamla kopian raderas inte om IndexedDB saknas ({kept})")
     noidb.evaluate("localStorage.removeItem('meta')"); noidb.close()
+    # Hushållet: en lista som inte går att läsa ger ett fel (och sparas inte) i stället för att se tom ut.
+    hb = pg.evaluate("""async (code) => { try{ await hhWants({ name:'Bo', code }, true); return ['ok']; }
+        catch(e){ return [e.message, bigCache.peek('hh|' + code)]; } }""", HH_BAD)
+    check(hb[0].startswith("Kunde inte läsa Bos lista") and hb[1] is None, f"hushåll: oläslig lista ger fel och sparas inte ({hb})")
+    # Bevakningen: ett borttaget larm kommer inte tillbaka även när många nya larm kommit efter det.
+    al = pg.evaluate("""() => { const saved = alerts; alerts = [];
+        addAlert({ id:'exp|movie/1|netflix', text:'Försvinner' }); alerts[0].done = true;
+        for (let i = 0; i < 60; i++) addAlert({ id:'t' + i, text:'Nytt ' + i, item:{ show:{ title:'x' } } });
+        const r = [addAlert({ id:'exp|movie/1|netflix', text:'Försvinner' }), alerts.filter(a => !a.done).length,
+                   alerts.filter(a => a.done).every(a => !a.item)];
+        alerts = saved; return r; }""")
+    check(al == [False, 40, True], f"bevakning: borttagna larm kommer inte tillbaka ({al})")
+    # Sökning: en sökning som ersatts av en ny slutar slå upp tjänster (sparar TMDB-anrop).
+    fs = pg.evaluate("""async () => { const items = [...Array(30)].map((_, i) => searchItem({ id:880000 + i, title:'x' }, 'movie'));
+        let n = 0; await fillServices(items, () => n++ < 1); return items.filter(it => !it.pending).length; }""")
+    check(fs == 12, f"sök: tjänsteuppslag avbryts när sökningen ersatts ({fs} av 30 uppslagna)")
+    # Tillgänglighet: länkar som fungerar som knappar har role="button" (även nya), och mellanslag trycker på dem.
+    pg.evaluate("""() => { closeSheets(); const a = document.createElement('a'); a.href = '#'; a.id = 'kbTest'; a.textContent = 'Test';
+        window.__kb = 0; a.onclick = e => { e.preventDefault(); window.__kb++; }; document.body.appendChild(a);
+        alerts.unshift({ id:'kb', text:'Tangentbord', t:Date.now() }); renderAlerts(); }""")
+    pg.wait_for_timeout(50); pg.focus("#kbTest"); pg.keyboard.press("Space")
+    kb = pg.evaluate("""() => [$('closeSettings').getAttribute('role'), $('kbTest').getAttribute('role'), window.__kb,
+        document.querySelectorAll('#alerts .atxt[role="button"][tabindex="0"]').length > 0]""")
+    pg.evaluate("() => { $('kbTest').remove(); alerts = alerts.filter(a => a.id !== 'kb'); renderAlerts(); }")
+    check(kb == ["button", "button", 1, True], f"tillgänglighet: länkknappar och larm fungerar med tangentbord ({kb})")
     b.close()
 
 # Android: tydligt avgränsade rättningar som inte kan köras här kontrolleras i källkoden (bygget görs av GitHub Actions).
