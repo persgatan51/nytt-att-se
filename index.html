@@ -129,6 +129,24 @@
   a{color:var(--acc)}
   .hrow{display:grid;grid-auto-flow:column;grid-auto-columns:105px;gap:10px;overflow-x:auto;padding-bottom:6px;scrollbar-width:none}
   #similar h3{margin-top:22px;text-transform:none}
+  .orderlist{grid-column:1/-1}
+  .orow{display:flex;align-items:center;gap:10px;width:100%;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px;margin:6px 0;color:var(--fg);text-align:left;font:inherit}
+  .orow img{width:34px;height:50px;object-fit:cover;border-radius:6px}
+  .oico{font-size:24px;width:34px;text-align:center;flex:none}
+  .otxt{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+  .otxt b{font-size:14px;font-weight:600;overflow:hidden;text-overflow:ellipsis}
+  .obar{display:block;height:4px;border-radius:2px;background:var(--line);overflow:hidden;margin-top:3px}
+  .obar.big{height:6px;margin:8px 0}
+  .obar i{display:block;height:100%;background:var(--acc)}
+  .olist{display:flex;flex-direction:column;gap:6px;margin-top:10px}
+  .oitem{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:12px;padding:6px;background:var(--card)}
+  .oitem.next{border-color:var(--acc)}
+  .oitem.seen .oopen{opacity:.55}
+  .oopen{flex:1;min-width:0;display:flex;align-items:center;gap:10px;background:none;border:0;padding:0;color:var(--fg);text-align:left;font:inherit}
+  .oopen img,.oph{width:46px;height:69px;object-fit:cover;border-radius:6px;background:var(--bg);flex:none}
+  .onext{color:var(--acc);font-weight:600}
+  .ochk{flex:none;width:40px;height:40px;border-radius:999px;border:1px solid var(--line);background:var(--bg);color:var(--mut);font-size:18px}
+  .ochk.on{background:var(--acc);border-color:var(--acc);color:#111;font-weight:700}
   .wrapchips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
   .overlay h3,#alerts h3,#forYou h3{text-transform:none}
   .rank{position:absolute;left:6px;top:6px;background:var(--acc);color:#111;font-weight:800;border-radius:8px;padding:1px 8px;font-size:14px}
@@ -205,6 +223,7 @@
       <button data-list="want">⭐ Vill se</button>
       <button data-list="seen">✓ Sett</button>
       <button data-list="hidden">🗑 Borttagna</button>
+      <button data-list="order">📚 I ordning</button>
       <button data-list="together" style="display:none">👥 Tillsammans</button>
     </div>
   </div>
@@ -317,6 +336,7 @@
 
 <div class="sheet" id="detail"><div class="panel" id="detailBody"></div></div>
 
+<div class="sheet" id="orderView"><div class="panel"><div class="pad" id="orderBody"></div></div></div>
 <div class="sheet" id="personView"><div class="panel"><div class="pad" id="personBody"></div></div></div>
 
 <div class="sheet" id="rate"><div class="panel"><div class="pad" id="rateBody"></div></div></div>
@@ -1094,7 +1114,8 @@ async function loadExtras(s){
     const type = s.tmdbId.startsWith("movie/") ? "movie" : "tv";
     const recs = (j.recommendations?.results?.length ? j.recommendations.results : j.similar?.results || [])
       .filter(x => x.poster_path).slice(0, 20).map(x => searchItem(x, type));
-    const ex = { sv:j.overview || null, cast, makers, recs, imdb: j.imdb_id || j.external_ids?.imdb_id || null, epMin,
+    const coll = j.belongs_to_collection?.id ? { key:"c:" + (+j.belongs_to_collection.id), name:String(j.belongs_to_collection.name || "") } : null;
+    const ex = { sv:j.overview || null, cast, makers, recs, imdb: j.imdb_id || j.external_ids?.imdb_id || null, epMin, coll,
                  trailer: best && (best.type==="Trailer" || best.type==="Teaser") ? "https://www.youtube.com/watch?v="+best.key : null };
     extrasCache[s.tmdbId] = ex;
     return ex;
@@ -1125,6 +1146,7 @@ function openDetail(id,it){
       <div id="people" class="m">${Array.isArray(s.cast) && s.cast.length ? "Med: "+esc(s.cast.slice(0,6).join(", ")) : ""}</div>
       <div class="actions">
         <span id="trailerSlot" style="display:contents"></span>
+        <span id="orderSlot" style="display:contents"></span>
         ${tvButtons(it)}
         ${buttons}
         <div class="markrow">
@@ -1173,6 +1195,14 @@ function openDetail(id,it){
     if (ex.trailer) $("trailerSlot").innerHTML = (TV && tvInfo().paired
         ? `<a href="#" class="tv trailer" data-svc="youtube" data-trailer="1" data-url="${esc(ex.trailer)}">📺 Trailer på TV</a>` : "") +
       `<a class="trailer" href="${esc(ex.trailer)}" target="_blank" rel="noopener">🎬 Se trailer</a>`;
+    // 📚 Del av en filmserie: länk till hela serien i ordning (inte om man redan kommer därifrån).
+    const inMcu = MCU.some(([t, mid]) => mid && s.tmdbId === (t === "t" ? "tv/" : "movie/") + mid);
+    const ord = inMcu ? { key:"mcu", name:"Marvel (MCU)" } : ex.coll;
+    if (ord && !$("orderView").classList.contains("open")){
+      const nm = orderInfo(ord.key)?.name || ord.name.replace(/\s*[-–]?\s*(samling|collection|samlingen)$/i, "");
+      $("orderSlot").innerHTML = `<a href="#" id="openOrderLink">📚 ${esc(nm)} i ordning</a>`;
+      $("openOrderLink").onclick = e => { e.preventDefault(); openOrder(ord.key, nm); };
+    }
     showEndTime(s, ex.epMin);
     renderSimilar(s, ex.recs || []);
     renderRatings(s, ex.imdb || s.imdbId);
@@ -2877,7 +2907,7 @@ function renderLists(){
   if (lists.tab === "together" && !household.length) lists.tab = "want";
   const counts = { want:0, seen:0, hidden:0 };
   for (const m of Object.values(marks)) if (m.item && counts[m.status] != null) counts[m.status]++;
-  const lbl = { want:"⭐ Vill se", seen:"✓ Sett", hidden:"🗑 Borttagna", together:"👥 Tillsammans" };
+  const lbl = { want:"⭐ Vill se", seen:"✓ Sett", hidden:"🗑 Borttagna", order:"📚 I ordning", together:"👥 Tillsammans" };
   document.querySelectorAll("#listTabs [data-list]").forEach(b => {
     b.classList.toggle("on", b.dataset.list === lists.tab);
     b.setAttribute("aria-pressed", b.dataset.list === lists.tab);
@@ -2885,6 +2915,7 @@ function renderLists(){
     b.textContent = lbl[b.dataset.list] + (counts[b.dataset.list] ? ` (${counts[b.dataset.list]})` : "");
   });
   if (lists.tab === "together") return renderTogether();
+  if (lists.tab === "order") return renderOrder();
   const items = Object.entries(marks).filter(([,m]) => m.status === lists.tab && m.item)
     .filter(([,m]) => state.type === "all" || m.item.show.showType === state.type)
     .sort((a,b) => b[1].t - a[1].t);
@@ -3019,6 +3050,245 @@ async function refreshServices(it){
       it.added[k] = 0; it.approx[k] = true; it.links[k] = `https://www.themoviedb.org/${it.show.tmdbId}/watch?locale=SE`; }
   }catch{}
   it.pending = false;
+}
+
+// ---------- 📚 Filmserier i ordning ----------
+// Filmserier hämtas från TMDB:s samlingar (collections) och sorteras i premiärordning.
+// Marvel (MCU) finns inte som en samling och blandar filmer och serier, så den listan är handplockad,
+// med både premiärordning och (ungefärlig) kronologisk ordning. id kontrolleras mot året – stämmer det inte
+// söks titeln upp på namn och år i stället, så att ett felaktigt id aldrig visar fel film.
+const MCU = [
+  ["m",1726,"Iron Man",2008],["m",1724,"The Incredible Hulk",2008],["m",10138,"Iron Man 2",2010],["m",10195,"Thor",2011],
+  ["m",1771,"Captain America: The First Avenger",2011],["m",24428,"The Avengers",2012],["m",68721,"Iron Man 3",2013],
+  ["m",76338,"Thor: The Dark World",2013],["m",100402,"Captain America: The Winter Soldier",2014],["m",118340,"Guardians of the Galaxy",2014],
+  ["m",99861,"Avengers: Age of Ultron",2015],["m",102899,"Ant-Man",2015],["m",271110,"Captain America: Civil War",2016],
+  ["m",284052,"Doctor Strange",2016],["m",283995,"Guardians of the Galaxy Vol. 2",2017],["m",315635,"Spider-Man: Homecoming",2017],
+  ["m",284053,"Thor: Ragnarok",2017],["m",284054,"Black Panther",2018],["m",299536,"Avengers: Infinity War",2018],
+  ["m",363088,"Ant-Man and the Wasp",2018],["m",299537,"Captain Marvel",2019],["m",299534,"Avengers: Endgame",2019],
+  ["m",429617,"Spider-Man: Far From Home",2019],["t",85271,"WandaVision",2021],["t",88396,"The Falcon and the Winter Soldier",2021],
+  ["t",84958,"Loki",2021],["m",497698,"Black Widow",2021],["t",91363,"What If...?",2021],
+  ["m",566525,"Shang-Chi and the Legend of the Ten Rings",2021],["m",524434,"Eternals",2021],["t",88329,"Hawkeye",2021],
+  ["m",634649,"Spider-Man: No Way Home",2021],["t",92749,"Moon Knight",2022],["m",453395,"Doctor Strange in the Multiverse of Madness",2022],
+  ["t",92782,"Ms. Marvel",2022],["m",616037,"Thor: Love and Thunder",2022],["t",92783,"She-Hulk: Attorney at Law",2022],
+  ["m",894205,"Werewolf by Night",2022],["m",505642,"Black Panther: Wakanda Forever",2022],
+  ["m",774752,"The Guardians of the Galaxy Holiday Special",2022],["m",640146,"Ant-Man and the Wasp: Quantumania",2023],
+  ["m",447365,"Guardians of the Galaxy Vol. 3",2023],["t",114472,"Secret Invasion",2023],["m",609681,"The Marvels",2023],
+  ["t",122226,"Echo",2024],["m",533535,"Deadpool & Wolverine",2024],["t",138501,"Agatha All Along",2024],
+  ["m",822119,"Captain America: Brave New World",2025],["t",202555,"Daredevil: Born Again",2025],["m",986056,"Thunderbolts*",2025],
+  ["t",114471,"Ironheart",2025],["m",617126,"The Fantastic Four: First Steps",2025],["t",0,"Wonder Man",2026],
+  ["m",0,"Spider-Man: Brand New Day",2026],["m",0,"Avengers: Doomsday",2026]];
+// Kronologisk ordning (ungefär som tidslinjen på Disney+), som index i MCU-listan ovan.
+const MCU_CHRONO = [4,20,0,2,1,3,5,7,6,8,9,14,10,11,12,26,17,15,13,16,19,18,21,25,27,23,24,28,29,22,31,33,30,32,38,44,36,34,35,37,39,40,41,42,43,46,48,47,49,50,45,51,52,53,54];
+const ORDER_FEATURED = [
+  { key:"mcu", name:"Marvel (MCU)", icon:"🦸" },
+  { key:"c:645", name:"James Bond", icon:"🍸", has:/goldfinger/i, q:"James Bond" },
+  { key:"c:1241", name:"Harry Potter", icon:"⚡", has:/harry potter/i, q:"Harry Potter" },
+  { key:"c:10", name:"Star Wars", icon:"🌌", has:/star wars/i, q:"Star Wars" },
+  { key:"c:119", name:"Sagan om ringen", icon:"💍", has:/lord of the rings/i, q:"Lord of the Rings" },
+  { key:"c:121938", name:"Hobbit", icon:"🧝", has:/hobbit/i, q:"The Hobbit" },
+  { key:"c:87359", name:"Mission: Impossible", icon:"🕶️", has:/mission: impossible/i, q:"Mission: Impossible" },
+  { key:"c:9485", name:"Fast & Furious", icon:"🏎️", has:/fast/i, q:"Fast and the Furious" },
+  { key:"c:328", name:"Jurassic Park", icon:"🦖", has:/jurassic/i, q:"Jurassic Park" },
+  { key:"c:84", name:"Indiana Jones", icon:"🤠", has:/indiana jones/i, q:"Indiana Jones" },
+  { key:"c:264", name:"Tillbaka till framtiden", icon:"⏰", has:/back to the future/i, q:"Back to the Future" },
+  { key:"c:404609", name:"John Wick", icon:"🐶", has:/john wick/i, q:"John Wick" },
+  { key:"c:295", name:"Pirates of the Caribbean", icon:"🏴‍☠️", has:/pirates of the caribbean/i, q:"Pirates of the Caribbean" },
+  { key:"c:10194", name:"Toy Story", icon:"🤠", has:/toy story/i, q:"Toy Story" },
+  { key:"c:131635", name:"Hunger Games", icon:"🏹", has:/hunger games/i, q:"Hunger Games" }];
+const ORDER_DAYS = 7;
+const orderMem = {};
+let orderPinned = (store.get("orderPinned", []) || []).filter(x => x && typeof x.key === "string" && /^(mcu|c:\d+)$/.test(x.key));
+const orderInfo = key => ORDER_FEATURED.find(f => f.key === key);
+const isPinned = key => orderPinned.some(p => p.key === key);
+function pinOrder(key, name, on = true){
+  orderPinned = orderPinned.filter(p => p.key !== key);
+  if (on) orderPinned.unshift({ key, name:String(name || "").slice(0, 120) });
+  store.set("orderPinned", orderPinned);
+}
+// En titel ur listan: samma form som sökträffar, plus premiärdatum (date) för sortering och "Kommande".
+function orderItem(x, type){
+  const it = searchItem(x, type);
+  it.date = x.release_date || x.first_air_date || "";
+  if (!(it.date && it.date <= dayKey())) it.pending = false;
+  return it;
+}
+async function fetchCollection(key){
+  const f = orderInfo(key);
+  let j = await tmdbGet("/collection/" + key.slice(2), { language:"sv-SE" }).catch(() => null);
+  const ok = c => c?.parts?.length && (!f?.has || c.parts.some(p => f.has.test(p.original_title || p.title || "")));
+  if (!ok(j) && f?.q){   // fel eller borttaget id: sök upp samlingen på namn
+    const s = await tmdbGet("/search/collection", { query:f.q, language:"sv-SE" });
+    j = null;
+    for (const r of (s.results || []).slice(0, 3)){
+      const c = await tmdbGet("/collection/" + r.id, { language:"sv-SE" }).catch(() => null);
+      if (ok(c)){ j = c; break; }
+    }
+  }
+  if (!j?.parts?.length) throw new Error("Hittade inte filmserien.");
+  const items = j.parts.filter(p => p && p.id).map(p => orderItem(p, "movie"));
+  return { name: f?.name || String(j.name || "").replace(/\s*[-–]?\s*(samling|collection|samlingen)$/i, "") || "Filmserie",
+           items, chrono:null };
+}
+async function fetchCurated(){
+  const items = new Array(MCU.length);
+  let i = 0;
+  const one = async n => {
+    const [t, id, title, yr] = MCU[n], type = t === "t" ? "tv" : "movie";
+    let x = null;
+    if (id) x = await tmdbGet(`/${type}/${id}`, { language:"sv-SE" }).catch(() => null);
+    const y = d => +(d || "").slice(0, 4);
+    if (!x || Math.abs(y(x.release_date || x.first_air_date) - yr) > 1){
+      const s = await tmdbGet(`/search/${type}`, { query:title, language:"sv-SE", [type === "tv" ? "first_air_date_year" : "year"]: yr }).catch(() => null);
+      x = s?.results?.[0] || null;
+    }
+    items[n] = x ? orderItem(x, type) : null;
+  };
+  await Promise.all(Array.from({ length:6 }, async () => { while (i < MCU.length) await one(i++); }));
+  const keep = items.map((it, n) => it ? n : -1).filter(n => n >= 0), pos = new Map(keep.map((n, k) => [n, k]));
+  return { name:"Marvel (MCU)", items:keep.map(n => items[n]), chrono:MCU_CHRONO.filter(n => pos.has(n)).map(n => pos.get(n)) };
+}
+// Listan sparas en vecka. Tjänsterna slås upp separat (sparas ett dygn).
+async function orderList(key, force = false){
+  if (!force && orderMem[key]) return orderMem[key];
+  const c = !force && await bigCache.get("order|" + key);
+  let d = c && Date.now() - c.t < ORDER_DAYS*864e5 ? c.d : null;
+  if (!d){
+    d = key === "mcu" ? await fetchCurated() : await fetchCollection(key);
+    bigCache.set("order|" + key, { t:Date.now(), d });
+  }
+  for (const it of d.items){ it.added = {}; it.links = {}; it.approx = {}; it.pending = !!(it.date && it.date <= dayKey()); }
+  return orderMem[key] = d;
+}
+const isOut = it => !!(it.date && it.date <= dayKey());
+// Premiärordning: utgivna efter datum, kommande sist. Kronologisk: den handplockade ordningen.
+function orderedItems(d, chrono){
+  if (chrono && d.chrono) return d.chrono.map(n => d.items[n]).filter(Boolean);
+  return [...d.items].sort((a, b) => (isOut(b) - isOut(a)) || (a.date || "9999").localeCompare(b.date || "9999"));
+}
+const orderId = it => "tmdb:" + it.show.tmdbId;
+const orderSeen = it => markOf(orderId(it), it) === "seen";
+function orderProgress(d, chrono){
+  const out = orderedItems(d, chrono).filter(isOut);
+  return { seen: out.filter(orderSeen).length, total: out.length, next: out.find(it => !orderSeen(it) && markOf(orderId(it), it) !== "hidden") || null };
+}
+
+// Översikten under ⭐ Mina listor → 📚 I ordning
+let orderSeq = 0, orderQuery = "";
+async function renderOrder(){
+  const seq = ++orderSeq, g = $("listGrid"), st = $("listStatus");
+  g.dataset.tab = "order"; st.style.display = "none";
+  if (!cfg.tmdbKey){ g.innerHTML = ""; st.style.display = ""; st.textContent = "Filmserier i ordning kräver en TMDB-nyckel (⚙︎)."; return; }
+  const prog = {};
+  await Promise.all([...orderPinned.map(p => p.key), ...ORDER_FEATURED.map(f => f.key)].map(async k => {
+    const d = orderMem[k] || (await bigCache.get("order|" + k))?.d;
+    if (d) prog[k] = orderProgress(d, store.get("orderChrono|" + k, false));
+  }));
+  if (seq !== orderSeq || lists.tab !== "order") return;
+  const started = k => isPinned(k) || prog[k]?.seen > 0;
+  const mineKeys = [...new Set([...orderPinned.map(p => p.key), ...ORDER_FEATURED.map(f => f.key).filter(started)])];
+  const nameOf = k => orderInfo(k)?.name || orderPinned.find(p => p.key === k)?.name || "Filmserie";
+  const row = k => {
+    const p = prog[k], f = orderInfo(k);
+    const sub = p ? (p.total && p.seen >= p.total ? `Alla ${p.total} sedda ✓` : `${p.seen} av ${p.total} sedda${p.next ? " · Nästa: " + p.next.show.title : ""}`) : "";
+    return `<button type="button" class="orow" data-order="${esc(k)}"><span class="oico" aria-hidden="true">${f?.icon || "🎞️"}</span>
+      <span class="otxt"><b>${esc(nameOf(k))}</b>${sub ? `<span class="m">${esc(sub)}</span>` : ""}
+      ${p?.total ? `<span class="obar"><i style="width:${Math.round(100*p.seen/p.total)}%"></i></span>` : ""}</span><span class="m">›</span></button>`;
+  };
+  g.innerHTML = `<div class="orderlist">
+    ${mineKeys.length ? `<h3 class="sec">Dina serier</h3>${mineKeys.map(row).join("")}` : ""}
+    <h3 class="sec">Populära filmserier</h3>${ORDER_FEATURED.filter(f => !mineKeys.includes(f.key)).map(f => row(f.key)).join("")}
+    <h3 class="sec">Hitta en annan filmserie</h3>
+    <input id="orderQ" type="search" placeholder="T.ex. Alien, Matrix, Shrek…" aria-label="Sök filmserie" value="${esc(orderQuery)}">
+    <div id="orderHits"></div>
+    <p class="tip">Filmerna visas i premiärordning. För Marvel kan du också välja kronologisk ordning (ungefär som tidslinjen på Disney+).</p></div>`;
+  g.querySelectorAll("[data-order]").forEach(b => b.onclick = () => openOrder(b.dataset.order));
+  let tmr = null;
+  $("orderQ").oninput = e => { orderQuery = e.target.value; clearTimeout(tmr); tmr = setTimeout(() => searchOrder(orderQuery), 350); };
+  if (orderQuery) searchOrder(orderQuery);
+}
+let orderSearchSeq = 0;
+async function searchOrder(q){
+  const seq = ++orderSearchSeq, out = $("orderHits");
+  if (!out) return;
+  q = q.trim();
+  if (q.length < 2){ out.innerHTML = ""; return; }
+  out.innerHTML = `<p class="m" role="status">Söker…</p>`;
+  try{
+    const r = await tmdbGet("/search/collection", { query:q, language:"sv-SE" });
+    if (seq !== orderSearchSeq || !$("orderHits")) return;
+    const hits = (r.results || []).slice(0, 10);
+    out.innerHTML = hits.length ? hits.map(h => `<button type="button" class="orow" data-order="c:${+h.id}" data-name="${esc(h.name)}">
+        ${h.poster_path ? `<img alt="" loading="lazy" src="https://image.tmdb.org/t/p/w92${esc(h.poster_path)}">` : `<span class="oico" aria-hidden="true">🎞️</span>`}
+        <span class="otxt"><b>${esc(h.name)}</b></span><span class="m">›</span></button>`).join("")
+      : `<p class="m" role="status">Hittade ingen filmserie som heter så.</p>`;
+    out.querySelectorAll("[data-order]").forEach(b => b.onclick = () => openOrder(b.dataset.order, b.dataset.name));
+  }catch(e){ if (seq === orderSearchSeq && $("orderHits")) out.innerHTML = `<p class="m">${esc(e.message)}</p>`; }
+}
+
+// En filmserie: numrerad lista med ✓ för det du sett, "Nästa" och var titlarna finns.
+let orderViewSeq = 0;
+async function openOrder(key, name){
+  const seq = ++orderViewSeq, body = $("orderBody");
+  body.innerHTML = `<h2>${esc(orderInfo(key)?.name || name || "Filmserie")}</h2><div class="msg">Hämtar filmserien…</div>`;
+  body.parentElement.scrollTop = 0;
+  openSheet($("orderView"));
+  let d;
+  try{ d = await orderList(key); }
+  catch(e){ if (seq === orderViewSeq) body.innerHTML = `<h2>${esc(orderInfo(key)?.name || name || "")}</h2><div class="msg">${esc(e.message)}</div>`; return; }
+  if (seq !== orderViewSeq) return;
+  const alive = () => seq === orderViewSeq && $("orderView").classList.contains("open");
+  const draw = () => {
+    if (!alive()) return;
+    const chrono = !!d.chrono && store.get("orderChrono|" + key, false);
+    const all = orderedItems(d, chrono), out = all.filter(isOut), up = all.filter(it => !isOut(it));
+    const p = orderProgress(d, chrono), pin = isPinned(key);
+    const chip = (v, on, txt) => `<button type="button" data-ochr="${v}" class="${on ? "on" : ""}" aria-pressed="${on}">${txt}</button>`;
+    const line = (it, n) => {
+      const id = orderId(it), seen = orderSeen(it), next = it === p.next, keys = Object.keys(it.added);
+      const s = it.show, img = poster(s);
+      return `<div class="oitem${next ? " next" : ""}${seen ? " seen" : ""}">
+        <button type="button" class="oopen" data-oi="${n}">
+          ${img ? `<img alt="" loading="lazy" src="${esc(img)}">` : `<span class="oph"></span>`}
+          <span class="otxt"><b>${n + 1}. ${esc(s.title)}</b>
+          <span class="m">${s.showType === "series" ? "Serie" : "Film"}${year(s) ? " · " + year(s) : ""}${next ? ` · <span class="onext">▶ Nästa</span>` : ""}</span>
+          <span class="badges">${keys.length ? keys.map(k => `<span class="b ${esc(k)}">${svcLabel(k)}</span>`).join("")
+            : `<span class="m">${it.pending ? "Kollar…" : "Inte på dina tjänster"}</span>`}</span></span></button>
+        <button type="button" class="ochk${seen ? " on" : ""}" data-os="${n}" aria-pressed="${seen}" aria-label="${seen ? "Sedd" : "Markera som sedd"}: ${esc(s.title)}">✓</button></div>`;
+    };
+    body.innerHTML = `<h2>${esc(orderInfo(key)?.name || d.name)}</h2>
+      <div class="m">${out.length} ${out.length === 1 ? "titel" : "titlar"}${p.total ? ` · ${p.seen} av ${p.total} sedda` : ""}</div>
+      ${p.total ? `<span class="obar big"><i style="width:${Math.round(100*p.seen/p.total)}%"></i></span>` : ""}
+      ${d.chrono ? `<div class="wrapchips">${chip("0", !chrono, "Premiärordning")}${chip("1", chrono, "Kronologisk")}</div>` : ""}
+      <div class="actions" style="margin-top:8px">
+        ${p.next ? `<a href="#" id="orderNext">▶ Nästa: ${esc(p.next.show.title)}</a>` : ""}
+        <a href="#" id="orderPin" class="${pin ? "on" : ""}">${pin ? "✓ I dina serier" : "📌 Lägg till i dina serier"}</a></div>
+      <div class="olist">${out.map((it, n) => line(it, n)).join("") || `<div class="msg">Inga utgivna titlar än.</div>`}</div>
+      ${up.length ? `<h3>📅 Kommande</h3><div class="olist">${up.map(it => `<div class="oitem"><button type="button" class="oopen" data-ou="${up.indexOf(it)}">
+          ${poster(it.show) ? `<img alt="" loading="lazy" src="${esc(poster(it.show))}">` : `<span class="oph"></span>`}
+          <span class="otxt"><b>${esc(it.show.title)}</b><span class="m">${esc(premText(it.date))}</span></span></button></div>`).join("")}</div>` : ""}
+      <p class="tip">Tryck ✓ för att bocka av det du sett – det sparas som Sett, precis som i resten av appen.${d.chrono && chrono ? " Den kronologiska ordningen är ungefärlig." : ""}</p>
+      <div class="actions"><a href="#" id="closeOrder">Stäng</a></div>`;
+    body.querySelectorAll("[data-oi]").forEach(b => b.onclick = () => { const it = out[+b.dataset.oi]; openDetail(orderId(it), it); });
+    body.querySelectorAll("[data-ou]").forEach(b => b.onclick = () => { const it = up[+b.dataset.ou]; openDetail(orderId(it), it); });
+    body.querySelectorAll("[data-os]").forEach(b => b.onclick = () => {
+      const it = out[+b.dataset.os], was = orderSeen(it);
+      setMark(orderId(it), it, "seen");
+      if (!was && !isPinned(key)) pinOrder(key, orderInfo(key)?.name || d.name);
+      toast(was ? "Markeringen borttagen" : "Markerad som sedd ✓");
+      draw(); render();
+    });
+    body.querySelectorAll("[data-ochr]").forEach(b => b.onclick = () => { store.set("orderChrono|" + key, b.dataset.ochr === "1"); draw(); });
+    $("orderPin").onclick = e => { e.preventDefault(); pinOrder(key, orderInfo(key)?.name || d.name, !pin); draw(); };
+    if ($("orderNext")) $("orderNext").onclick = e => { e.preventDefault(); openDetail(orderId(p.next), p.next); };
+    $("closeOrder").onclick = e => { e.preventDefault(); closeTop(); };
+  };
+  redraws.orderView = () => { draw(); };
+  draw();
+  // Var titlarna finns slås upp lite i taget, och listan ritas om när en omgång är klar.
+  for (let todo = d.items.filter(it => it.pending); todo.length && alive(); todo = d.items.filter(it => it.pending)){
+    await fillServices(todo.slice(0, 12), alive);
+    draw();
+  }
 }
 
 function renderHousehold(){

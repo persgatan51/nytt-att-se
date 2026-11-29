@@ -1,6 +1,16 @@
 [
   {
     "date": "2026-11-29",
+    "title": "📚 Filmserier i ordning",
+    "changes": [
+      "Ny flik under ⭐ Mina listor: 📚 I ordning. Där finns populära filmserier som James Bond, Harry Potter, Star Wars och Marvel, och du kan söka fram andra.",
+      "Filmerna visas numrerade i premiärordning, med kommande filmer för sig. Marvel (MCU) har både filmer och serier och kan också visas i kronologisk ordning.",
+      "Bocka av det du sett med ✓ – appen visar hur långt du kommit och vilken titel som är ▶ Nästa, och var den finns att se.",
+      "Serier du börjat på hamnar under Dina serier, och i detaljvyn för en film som ingår i en serie finns en knapp till hela serien i ordning."
+    ]
+  },
+  {
+    "date": "2026-11-29",
     "title": "🔔 Pålitligare bevakning och hushållslistor",
     "changes": [
       "Larm du tagit bort i bevakningen (t.ex. ”försvinner snart” eller ”säsong 3 kommer”) dyker inte upp igen, även när många nya larm har kommit.",

@@ -67,6 +67,20 @@ def tmdb(route):
                          dict(mk(902), media_type="movie", title="Slow Horses: Bakom kulisserna")]}
     elif path == "/search/multi" and "query=Fallout" in u:   # Dela: två lika träffar – man får välja själv
         body={"results":[dict(mk(903), media_type="tv", name="Fallout"), dict(mk(904), media_type="movie", title="Fallout")]}
+    elif path == "/collection/645":   # 📚 Filmserie: tre utgivna i fel ordning och en kommande
+        fut = time.strftime("%Y-%m-%d", time.localtime(time.time()+86400*90))
+        body={"id":645,"name":"James Bond - samling","parts":[dict(mk(1003), title="Goldfinger", original_title="Goldfinger", release_date="1964-09-17"),
+              dict(mk(1001), title="Agent 007 med rätt att döda", original_title="Dr. No", release_date="1962-10-05"),
+              dict(mk(1002), title="Agent 007 ser rött", original_title="From Russia with Love", release_date="1963-10-10"),
+              dict(mk(1004), title="Nästa Bond", original_title="Bond 26", release_date=fut)]}
+    elif path == "/collection/1241":   # fel id: samlingen ska sökas upp på namn
+        body={"id":1241,"name":"Något annat","parts":[dict(mk(1101), original_title="Fel film")]}
+    elif path == "/search/collection" and "Harry" in u:
+        body={"results":[{"id":5551,"name":"Harry Potter-samlingen"}]}
+    elif path == "/collection/5551":
+        body={"id":5551,"name":"Harry Potter-samlingen","parts":[dict(mk(1201), original_title="Harry Potter and the Philosopher's Stone", release_date="2001-11-16")]}
+    elif path == "/search/collection":
+        body={"results":[{"id":7777,"name":"Alien-samlingen","poster_path":"/a.jpg"}]}
     elif path.startswith("/search/"): body={"results":[dict(mk(i), media_type="movie") for i in range(300,306)]}
     elif path.startswith("/genre/"): body={"genres":[{"id":28,"name":"action"},{"id":35,"name":"komedi"}]}
     elif path.startswith("/discover/") and ("first_air_date.gte" in u or "primary_release_date.gte" in u):
@@ -98,6 +112,11 @@ def tmdb(route):
               "recommendations":{"results":[mk(i) for i in range(200,210)]},"external_ids":{"imdb_id":"tt999"}}
     elif re.match(r"^/movie/\d+$", path):
         n=int(path.split("/")[2])
+        if n in (1001, 1002, 1003, 1726, 1724):   # med i en filmserie: detaljvyn länkar till den
+            mcu = n in (1726, 1724)
+            body={"id":n,"title":f"Film {n}","release_date":"2008-05-01" if mcu else "1964-09-17","poster_path":"/p.jpg","overview":"Svensk","credits":{"cast":[],"crew":[]},"videos":{"results":[]},
+                  "belongs_to_collection":None if mcu else {"id":645,"name":"James Bond - samling"}}
+            return route.fulfill(status=200, body=json.dumps(body), content_type="application/json")
         vids = [{"site":"YouTube","key":"trl715","type":"Trailer","official":True}] if n == 715 else []
         body={"runtime":(80,110,150)[n%3],"overview":"Svensk","imdb_id":"tt123","credits":{"cast":[{"id":55,"name":"Anna Skådis","character":"Lisa"}] if n == 717 else [],"crew":[{"id":55,"name":"Anna Skådis","job":"Director"}] if n == 717 else []},"videos":{"results":vids},
               "recommendations":{"results":[mk(i) for i in range(200,210)]}}
@@ -839,6 +858,35 @@ with sync_playwright() if False else __import__("playwright.sync_api", fromlist=
     hb = pg.evaluate("""async (code) => { try{ await hhWants({ name:'Bo', code }, true); return ['ok']; }
         catch(e){ return [e.message, bigCache.peek('hh|' + code)]; } }""", HH_BAD)
     check(hb[0].startswith("Kunde inte läsa Bos lista") and hb[1] is None, f"hushåll: oläslig lista ger fel och sparas inte ({hb})")
+    # 📚 Filmserier i ordning
+    pg.evaluate("closeSheets(); showTab('lists')"); pg.click("#listTabs [data-list='order']"); pg.wait_for_timeout(300)
+    check(pg.locator("#listGrid [data-order='c:645']").count() == 1 and pg.locator("#listGrid [data-order='mcu']").count() == 1, "filmserier: populära serier listas")
+    pg.click("#listGrid [data-order='c:645']"); pg.wait_for_timeout(1200)
+    titles = pg.locator("#orderBody .olist").first.locator(".otxt b").all_inner_texts()
+    check(titles == ["1. Agent 007 med rätt att döda", "2. Agent 007 ser rött", "3. Goldfinger"], f"filmserier: premiärordning ({titles})")
+    check("Nästa Bond" in pg.locator("#orderBody").inner_text() and "Kommande" in pg.locator("#orderBody").inner_text(), "filmserier: kommande film visas för sig")
+    check(pg.locator("#orderBody .oitem.next .otxt b").inner_text().startswith("1."), "filmserier: första filmen är Nästa")
+    check(pg.locator("#orderBody .b.netflix").count() > 0, "filmserier: visar var titlarna finns")
+    pg.locator("#orderBody [data-os='0']").click(); pg.wait_for_timeout(200)
+    st = pg.evaluate("[marks['movie/1001']?.status, isPinned('c:645')]")
+    check(st == ["seen", True] and pg.locator("#orderBody .oitem.next .otxt b").inner_text().startswith("2.") and "1 av 3 sedda" in pg.locator("#orderBody").inner_text(),
+          f"filmserier: ✓ markerar som sedd, flyttar Nästa och sparar serien ({st})")
+    pg.evaluate("closeSheets(); renderLists()"); pg.wait_for_timeout(300)
+    check("1 av 3 sedda" in pg.locator("#listGrid").inner_text() and "Dina serier" in pg.locator("#listGrid").inner_text(), "filmserier: översikten visar hur långt du kommit")
+    pg.click("#listGrid [data-order='c:1241']"); pg.wait_for_timeout(1000)
+    hp = pg.evaluate("orderMem['c:1241']?.items.map(it => it.show.tmdbId)")
+    check(hp == ["movie/1201"], f"filmserier: fel samlings-id söks upp på namn ({hp})")
+    pg.evaluate("closeSheets()"); pg.fill("#orderQ", "Alien"); pg.wait_for_timeout(1000)
+    check(pg.locator("#orderHits [data-order='c:7777']").count() == 1, "filmserier: sök efter en annan filmserie")
+    pg.evaluate("openOrder('mcu')"); pg.wait_for_timeout(2500)
+    first = lambda: pg.locator("#orderBody .olist").first.locator(".otxt b").first.inner_text()
+    f1 = first(); pg.click("#orderBody [data-ochr='1']"); pg.wait_for_timeout(200); f2 = first()
+    check(f1.startswith("1.") and f1 != f2 and pg.evaluate("orderMem.mcu.items.length") == 55, f"filmserier: Marvel i premiär- och kronologisk ordning ({f1} → {f2})")
+    pg.evaluate("closeSheets(); openDetail('tmdb:movie/1003', orderMem['c:645'].items.find(it => it.show.tmdbId === 'movie/1003'))"); pg.wait_for_timeout(800)
+    check(pg.locator("#openOrderLink").inner_text() == "📚 James Bond i ordning", "filmserier: detaljvyn länkar till filmserien")
+    pg.click("#openOrderLink"); pg.wait_for_timeout(500)
+    check(pg.locator("#orderView").evaluate("e => e.classList.contains('open')"), "filmserier: länken öppnar serien")
+    pg.evaluate("closeSheets()")
     # Bevakningen: ett borttaget larm kommer inte tillbaka även när många nya larm kommit efter det.
     al = pg.evaluate("""() => { const saved = alerts; alerts = [];
         addAlert({ id:'exp|movie/1|netflix', text:'Försvinner' }); alerts[0].done = true;
