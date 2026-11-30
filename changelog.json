@@ -1,5 +1,14 @@
 [
   {
+    "date": "2026-11-30",
+    "title": "📚 Stabilare filmserier",
+    "changes": [
+      "Byter du tjänster under ⚙︎ syns det direkt i filmserierna – inga gamla ”finns på …” ligger kvar.",
+      "Tappar du nätet medan en filmserie hämtas visas ett tydligt fel, och listan hämtas på nytt nästa gång i stället för att sakna filmer i en vecka.",
+      "✓-knappen i filmserierna är lite större och lättare att träffa, och skärmläsare läser inte upp pilarna."
+    ]
+  },
+  {
     "date": "2026-11-29",
     "title": "📚 Filmserier i ordning",
     "changes": [

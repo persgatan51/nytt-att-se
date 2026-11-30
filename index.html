@@ -145,7 +145,7 @@
   .oopen{flex:1;min-width:0;display:flex;align-items:center;gap:10px;background:none;border:0;padding:0;color:var(--fg);text-align:left;font:inherit}
   .oopen img,.oph{width:46px;height:69px;object-fit:cover;border-radius:6px;background:var(--bg);flex:none}
   .onext{color:var(--acc);font-weight:600}
-  .ochk{flex:none;width:40px;height:40px;border-radius:999px;border:1px solid var(--line);background:var(--bg);color:var(--mut);font-size:18px}
+  .ochk{flex:none;width:44px;height:44px;border-radius:999px;border:1px solid var(--line);background:var(--bg);color:var(--mut);font-size:18px}
   .ochk.on{background:var(--acc);border-color:var(--acc);color:#111;font-weight:700}
   .wrapchips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
   .overlay h3,#alerts h3,#forYou h3{text-transform:none}
@@ -1199,7 +1199,7 @@ function openDetail(id,it){
     const inMcu = MCU.some(([t, mid]) => mid && s.tmdbId === (t === "t" ? "tv/" : "movie/") + mid);
     const ord = inMcu ? { key:"mcu", name:"Marvel (MCU)" } : ex.coll;
     if (ord && !$("orderView").classList.contains("open")){
-      const nm = orderInfo(ord.key)?.name || ord.name.replace(/\s*[-–]?\s*(samling|collection|samlingen)$/i, "");
+      const nm = orderInfo(ord.key)?.name || ord.name.replace(/\s*[-–]?\s*(samling|collection|samlingen)$/i, "") || "Filmserien";
       $("orderSlot").innerHTML = `<a href="#" id="openOrderLink">📚 ${esc(nm)} i ordning</a>`;
       $("openOrderLink").onclick = e => { e.preventDefault(); openOrder(ord.key, nm); };
     }
@@ -3114,7 +3114,8 @@ function orderItem(x, type){
 }
 async function fetchCollection(key){
   const f = orderInfo(key);
-  let j = await tmdbGet("/collection/" + key.slice(2), { language:"sv-SE" }).catch(() => null);
+  let err = null;
+  let j = await tmdbGet("/collection/" + key.slice(2), { language:"sv-SE" }).catch(e => { err = e; return null; });
   const ok = c => c?.parts?.length && (!f?.has || c.parts.some(p => f.has.test(p.original_title || p.title || "")));
   if (!ok(j) && f?.q){   // fel eller borttaget id: sök upp samlingen på namn
     const s = await tmdbGet("/search/collection", { query:f.q, language:"sv-SE" });
@@ -3124,40 +3125,53 @@ async function fetchCollection(key){
       if (ok(c)){ j = c; break; }
     }
   }
-  if (!j?.parts?.length) throw new Error("Hittade inte filmserien.");
+  if (!j?.parts?.length) throw (!f?.q && err) || new Error("Hittade inte filmserien.");
   const items = j.parts.filter(p => p && p.id).map(p => orderItem(p, "movie"));
   return { name: f?.name || String(j.name || "").replace(/\s*[-–]?\s*(samling|collection|samlingen)$/i, "") || "Filmserie",
            items, chrono:null };
 }
 async function fetchCurated(){
   const items = new Array(MCU.length);
-  let i = 0;
+  let i = 0, failed = 0, lastErr = null;
   const one = async n => {
     const [t, id, title, yr] = MCU[n], type = t === "t" ? "tv" : "movie";
     let x = null;
     if (id) x = await tmdbGet(`/${type}/${id}`, { language:"sv-SE" }).catch(() => null);
     const y = d => +(d || "").slice(0, 4);
     if (!x || Math.abs(y(x.release_date || x.first_air_date) - yr) > 1){
-      const s = await tmdbGet(`/search/${type}`, { query:title, language:"sv-SE", [type === "tv" ? "first_air_date_year" : "year"]: yr }).catch(() => null);
+      // Nätfel räknas, så att en lista med luckor inte sparas i en vecka.
+      const s = await tmdbGet(`/search/${type}`, { query:title, language:"sv-SE", [type === "tv" ? "first_air_date_year" : "year"]: yr })
+        .catch(e => { failed++; lastErr = e; return null; });
       x = s?.results?.[0] || null;
     }
     items[n] = x ? orderItem(x, type) : null;
   };
   await Promise.all(Array.from({ length:6 }, async () => { while (i < MCU.length) await one(i++); }));
   const keep = items.map((it, n) => it ? n : -1).filter(n => n >= 0), pos = new Map(keep.map((n, k) => [n, k]));
-  return { name:"Marvel (MCU)", items:keep.map(n => items[n]), chrono:MCU_CHRONO.filter(n => pos.has(n)).map(n => pos.get(n)) };
+  if (!keep.length) throw lastErr || new Error("Hittade inte filmserien.");
+  return { partial: failed > 0, name:"Marvel (MCU)", items:keep.map(n => items[n]), chrono:MCU_CHRONO.filter(n => pos.has(n)).map(n => pos.get(n)) };
 }
 // Listan sparas en vecka. Tjänsterna slås upp separat (sparas ett dygn).
+// Var titlarna finns nollställs varje gång listan öppnas, så att ändrade Mina tjänster märks direkt
+// (uppslagen sparas ändå ett dygn i providerCache). Samma lista hämtas bara en gång åt gången, och en lista
+// där några uppslag misslyckades (nätfel) sparas inte, så att den hämtas på nytt nästa gång.
+const orderLoading = {};
 async function orderList(key, force = false){
-  if (!force && orderMem[key]) return orderMem[key];
-  const c = !force && await bigCache.get("order|" + key);
-  let d = c && Date.now() - c.t < ORDER_DAYS*864e5 ? c.d : null;
+  let d = !force && orderMem[key];
   if (!d){
-    d = key === "mcu" ? await fetchCurated() : await fetchCollection(key);
-    bigCache.set("order|" + key, { t:Date.now(), d });
+    d = await (orderLoading[key] ||= (async () => {
+      const c = !force && await bigCache.get("order|" + key);
+      let d = c && Date.now() - c.t < ORDER_DAYS*864e5 ? c.d : null;
+      if (!d){
+        d = key === "mcu" ? await fetchCurated() : await fetchCollection(key);
+        if (!d.partial) bigCache.set("order|" + key, { t:Date.now(), d });
+      }
+      return d;
+    })().finally(() => { delete orderLoading[key]; }));
+    if (!d.partial) orderMem[key] = d;
   }
   for (const it of d.items){ it.added = {}; it.links = {}; it.approx = {}; it.pending = !!(it.date && it.date <= dayKey()); }
-  return orderMem[key] = d;
+  return d;
 }
 const isOut = it => !!(it.date && it.date <= dayKey());
 // Premiärordning: utgivna efter datum, kommande sist. Kronologisk: den handplockade ordningen.
@@ -3192,7 +3206,7 @@ async function renderOrder(){
     const sub = p ? (p.total && p.seen >= p.total ? `Alla ${p.total} sedda ✓` : `${p.seen} av ${p.total} sedda${p.next ? " · Nästa: " + p.next.show.title : ""}`) : "";
     return `<button type="button" class="orow" data-order="${esc(k)}"><span class="oico" aria-hidden="true">${f?.icon || "🎞️"}</span>
       <span class="otxt"><b>${esc(nameOf(k))}</b>${sub ? `<span class="m">${esc(sub)}</span>` : ""}
-      ${p?.total ? `<span class="obar"><i style="width:${Math.round(100*p.seen/p.total)}%"></i></span>` : ""}</span><span class="m">›</span></button>`;
+      ${p?.total ? `<span class="obar"><i style="width:${Math.round(100*p.seen/p.total)}%"></i></span>` : ""}</span><span class="m" aria-hidden="true">›</span></button>`;
   };
   g.innerHTML = `<div class="orderlist">
     ${mineKeys.length ? `<h3 class="sec">Dina serier</h3>${mineKeys.map(row).join("")}` : ""}
@@ -3219,7 +3233,7 @@ async function searchOrder(q){
     const hits = (r.results || []).slice(0, 10);
     out.innerHTML = hits.length ? hits.map(h => `<button type="button" class="orow" data-order="c:${+h.id}" data-name="${esc(h.name)}">
         ${h.poster_path ? `<img alt="" loading="lazy" src="https://image.tmdb.org/t/p/w92${esc(h.poster_path)}">` : `<span class="oico" aria-hidden="true">🎞️</span>`}
-        <span class="otxt"><b>${esc(h.name)}</b></span><span class="m">›</span></button>`).join("")
+        <span class="otxt"><b>${esc(h.name)}</b></span><span class="m" aria-hidden="true">›</span></button>`).join("")
       : `<p class="m" role="status">Hittade ingen filmserie som heter så.</p>`;
     out.querySelectorAll("[data-order]").forEach(b => b.onclick = () => openOrder(b.dataset.order, b.dataset.name));
   }catch(e){ if (seq === orderSearchSeq && $("orderHits")) out.innerHTML = `<p class="m">${esc(e.message)}</p>`; }

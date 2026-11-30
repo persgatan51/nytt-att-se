@@ -887,6 +887,32 @@ with sync_playwright() if False else __import__("playwright.sync_api", fromlist=
     pg.click("#openOrderLink"); pg.wait_for_timeout(500)
     check(pg.locator("#orderView").evaluate("e => e.classList.contains('open')"), "filmserier: länken öppnar serien")
     pg.evaluate("closeSheets()")
+    # Filmserier: nätfel under hämtningen ger ingen lista med luckor som sparas i en vecka.
+    part = pg.evaluate("""async () => { const real = tmdbGet, before = bigCache.peek('order|mcu')?.t, saved = orderMem.mcu; let n = 0;
+        tmdbGet = async (p, q) => { if (p.startsWith('/search/') || (p.startsWith('/movie/') && n++ % 2)) throw new Error('Ingen kontakt med TMDB'); return real(p, q); };
+        try{ const d = await orderList('mcu', true);
+             return [d.partial, d.items.length < 55, bigCache.peek('order|mcu')?.t === before, orderMem.mcu === saved]; }
+        finally{ tmdbGet = real; } }""")
+    check(part == [True, True, True, True], f"filmserier: lista med nätfel sparas inte ({part})")
+    allf = pg.evaluate("""async () => { const real = tmdbGet; tmdbGet = async () => { throw new Error('Ingen kontakt med TMDB'); };
+        const r = [];
+        for (const k of ['mcu', 'c:5555']){ try{ await orderList(k, true); r.push('ok'); }catch(e){ r.push(e.message); } }
+        tmdbGet = real; return r; }""")
+    check(allf == ["Ingen kontakt med TMDB", "Ingen kontakt med TMDB"], f"filmserier: nätfel visas som nätfel, inte som okänd serie ({allf})")
+    dup = pg.evaluate("""async () => { const real = tmdbGet; let n = 0;
+        tmdbGet = (p, q) => { if (p === '/collection/645') n++; return real(p, q); };
+        try{ await Promise.all([orderList('c:645', true), orderList('c:645', true)]); return n; } finally{ tmdbGet = real; } }""")
+    check(dup == 1, f"filmserier: samma serie hämtas bara en gång åt gången ({dup} anrop)")
+    pg.evaluate("openOrder('c:645')"); pg.wait_for_timeout(1000)
+    had = pg.locator("#orderBody .b.netflix").count()
+    pg.evaluate("closeSheets(); window.__svc = cfg.services; cfg.services = cfg.services.filter(k => k !== 'netflix'); state.svc = new Set(cfg.services); openOrder('c:645')")
+    pg.wait_for_timeout(1000)
+    now = pg.locator("#orderBody .b.netflix").count()
+    a11y = pg.evaluate("""() => [Math.round($('orderBody').querySelector('.ochk').getBoundingClientRect().width),
+        [...document.querySelectorAll('#listGrid .orow .m:last-child')].every(e => e.getAttribute('aria-hidden') === 'true')]""")
+    pg.evaluate("closeSheets(); cfg.services = window.__svc; state.svc = new Set(cfg.services)")
+    check(had > 0 and now == 0, f"filmserier: ändrade tjänster märks direkt ({had} → {now})")
+    check(a11y == [44, True], f"filmserier: ✓-knappen är 44 px och › läses inte upp ({a11y})")
     # Bevakningen: ett borttaget larm kommer inte tillbaka även när många nya larm kommit efter det.
     al = pg.evaluate("""() => { const saved = alerts; alerts = [];
         addAlert({ id:'exp|movie/1|netflix', text:'Försvinner' }); alerts[0].done = true;
