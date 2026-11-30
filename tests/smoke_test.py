@@ -105,6 +105,16 @@ def tmdb(route):
         body={"results":[mk(i) for i in range(start,start+12)]}
         if n == 712: body={"results":[mk(i) for i in (440,440,441,441,442,443)]}   # TMDB kan ge samma förslag två gånger
         if n == 713: body={"results":[mk(i) for i in (451,453,455)]}   # bara titlar som inte finns på dina tjänster
+    elif path == "/tv/990":   # 📋 Avsnitt: två säsonger (plus specialavsnitt som inte ska visas)
+        body={"id":990,"name":"Avsnittsserie","seasons":[{"season_number":0,"episode_count":4,"name":"Special"},
+              {"season_number":1,"episode_count":3,"name":"Säsong 1"},{"season_number":2,"episode_count":2,"name":"Säsong 2"}]}
+    elif re.match(r"^/tv/990/season/[12]$", path):
+        fut = time.strftime("%Y-%m-%d", time.localtime(time.time()+86400*10))
+        body={"episodes":[{"episode_number":1,"name":"Pilot","air_date":"2024-01-01","runtime":50},{"episode_number":2,"name":"Två","air_date":"2024-01-08"},
+              {"episode_number":3,"name":"Tre","air_date":"2024-01-15"}] if path.endswith("/1") else
+              [{"episode_number":1,"name":"Ny säsong","air_date":"2025-01-01"},{"episode_number":2,"name":"Kommer snart","air_date":fut}]}
+    elif path == "/collection/646":   # ✅ alla filmer finns på Netflix (jämna id:n)
+        body={"id":646,"name":"Testserien","parts":[dict(mk(1102), title="Del 1", release_date="2001-01-01"), dict(mk(1104), title="Del 2", release_date="2003-01-01")]}
     elif re.match(r"^/tv/\d+$", path):
         fut = time.strftime("%Y-%m-%d", time.localtime(time.time()+86400*20))
         n=int(path.split("/")[2])
@@ -785,6 +795,24 @@ with sync_playwright() if False else __import__("playwright.sync_api", fromlist=
     tv.click("#detailBody a.tv.trailer"); tv.wait_for_timeout(300)
     check(tv.evaluate("window.__launched") == "https://www.youtube.com/watch?v=trl715"
           and tv.evaluate("JSON.parse(localStorage.lastPlayed).id") == "movie/710", "Trailer på TV startar YouTube och räknas inte som att titeln startats")
+    # 📺 Nästa på TV i filmserien: startar nästa osedda titel (Såg du klart? frågas sedan som vanligt).
+    tv.evaluate("""() => { closeSheets(); cfg.ghToken = ''; window.__lp = localStorage.lastPlayed;
+        setMark('tmdb:movie/1001', { show:{ showType:'movie', tmdbId:'movie/1001', title:'x', imageSet:{} }, added:{}, links:{} }, 'seen');
+        openOrder('c:645'); }""")
+    tv.wait_for_selector("#orderBody a.tv", timeout=4000)
+    nxt = tv.locator("#orderBody a.tv").first.inner_text()
+    tv.click("#orderBody a.tv"); tv.wait_for_timeout(400)
+    lp = tv.evaluate("JSON.parse(localStorage.lastPlayed).id")
+    tv.evaluate("""() => { setMark('tmdb:movie/1001', { show:{ showType:'movie', tmdbId:'movie/1001', title:'x', imageSet:{} }, added:{}, links:{} }, 'seen');
+        localStorage.lastPlayed = window.__lp; closeSheets(); }""")
+    check(nxt.startswith("📺 Nästa på TV") and lp == "movie/1002", f"filmserier: Nästa på TV startar nästa osedda titel ({nxt}, {lp})")
+    # 📋 Avsnitt: TV-knappen säger vilket avsnitt som är nästa.
+    tv.evaluate("""() => { eps['tv/991'] = { t:1, s:{ '1':[1] }, n:[1, 2] };
+        openDetail('x', { show:{ showType:'series', tmdbId:'tv/991', title:'Serie på TV', imageSet:{} },
+        added:{ netflix:0 }, links:{ netflix:'https://www.netflix.com/title/991' }, approx:{} }); }""")
+    tvl = tv.locator("#detailBody a.tv:not(.trailer)").first.inner_text()
+    tv.evaluate("delete eps['tv/991']; closeSheets()")
+    check(tvl == "📺 Fortsätt S1 E2 på TV", f"avsnitt: TV-knappen visar nästa avsnitt ({tvl})")
 
     # 📤 Dela till Nytt att se: tolkning av det som delas.
     ps = tv.evaluate("""() => [
@@ -881,7 +909,7 @@ with sync_playwright() if False else __import__("playwright.sync_api", fromlist=
     pg.evaluate("openOrder('mcu')"); pg.wait_for_timeout(2500)
     first = lambda: pg.locator("#orderBody .olist").first.locator(".otxt b").first.inner_text()
     f1 = first(); pg.click("#orderBody [data-ochr='1']"); pg.wait_for_timeout(200); f2 = first()
-    check(f1.startswith("1.") and f1 != f2 and pg.evaluate("orderMem.mcu.items.length") == 55, f"filmserier: Marvel i premiär- och kronologisk ordning ({f1} → {f2})")
+    check(f1.startswith("1.") and f1 != f2 and pg.evaluate("orderMem.mcu.items.length") == 58, f"filmserier: Marvel i premiär- och kronologisk ordning ({f1} → {f2})")
     pg.evaluate("closeSheets(); openDetail('tmdb:movie/1003', orderMem['c:645'].items.find(it => it.show.tmdbId === 'movie/1003'))"); pg.wait_for_timeout(800)
     check(pg.locator("#openOrderLink").inner_text() == "📚 James Bond i ordning", "filmserier: detaljvyn länkar till filmserien")
     pg.click("#openOrderLink"); pg.wait_for_timeout(500)
@@ -913,6 +941,33 @@ with sync_playwright() if False else __import__("playwright.sync_api", fromlist=
     pg.evaluate("closeSheets(); cfg.services = window.__svc; state.svc = new Set(cfg.services)")
     check(had > 0 and now == 0, f"filmserier: ändrade tjänster märks direkt ({had} → {now})")
     check(a11y == [44, True], f"filmserier: ✓-knappen är 44 px och › läses inte upp ({a11y})")
+    mc = pg.evaluate("[MCU.length, new Set(MCU_CHRONO).size === MCU.length && MCU_CHRONO.every(n => n >= 0 && n < MCU.length), MCU[MCU_CHRONO[0]][2]]")
+    check(mc == [58, True, "Eyes of Wakanda"], f"filmserier: Marvel har 2025 års animerade serier, även i kronologisk ordning ({mc})")
+    # ✅ Allt på Netflix: i filmserie-vyn och i översikten.
+    pg.evaluate("openOrder('c:646', 'Testserien')"); pg.wait_for_timeout(1200)
+    allv = pg.locator("#orderBody .oall").all_inner_texts()
+    pg.evaluate("closeSheets(); pinOrder('c:646', 'Testserien'); renderLists()"); pg.wait_for_timeout(500)
+    ov = [pg.locator("#listGrid [data-order='c:646'] .oall").all_inner_texts(), pg.locator("#listGrid [data-order='c:645'] .oall").count()]
+    pg.evaluate("pinOrder('c:646', '', false); renderLists()")
+    check(allv == ["✅ Allt på Netflix – perfekt för en maraton"] and ov == [["✅ Allt på Netflix"], 0], f"filmserier: Allt på Netflix visas ({allv}, {ov})")
+    # 📋 Avsnitt: bocka av, nästa avsnitt, hela säsongen och synk.
+    pg.evaluate("""() => { closeSheets(); openDetail('tmdb:tv/990', { show:{ showType:'series', tmdbId:'tv/990', title:'Avsnittsserie', imageSet:{} },
+        added:{ netflix:0 }, links:{}, approx:{}, search:true }); }""")
+    pg.click("#openEpsLink"); pg.wait_for_selector("#epBody [data-ee]", timeout=4000)
+    ep1 = [pg.locator("#epBody [data-es]").count(), pg.locator("#epBody [data-ee]").count()]
+    pg.click("#epBody [data-ee='1']"); pg.wait_for_timeout(100); pg.click("#epBody [data-ee='2']"); pg.wait_for_timeout(100)
+    ep2 = pg.evaluate("[eps['tv/990'].n, $('openEpsLink').textContent]")
+    check(ep1 == [2, 3] and ep2 == [[1, 3], "📋 Avsnitt · fortsätt med S1 E3"], f"avsnitt: bocka av ger nästa avsnitt i detaljvyn ({ep1}, {ep2})")
+    pg.click("#epAll"); pg.wait_for_timeout(200)
+    ep3 = pg.evaluate("[eps['tv/990'].n, eps['tv/990'].s['1']]")
+    pg.click("#epBody [data-es='2']"); pg.wait_for_selector("#epBody .epnone", timeout=3000)
+    ep4 = [pg.locator("#epBody [data-ee]").count(), pg.locator("#epBody .epnone").inner_text()]
+    check(ep3 == [[2, 1], [1, 2, 3]] and ep4 == [1, "Inte ute"], f"avsnitt: hela säsongen och avsnitt som inte kommit ut ({ep3}, {ep4})")
+    pg.evaluate("closeSheets()")
+    syn = pg.evaluate("""async () => { await syncNow();
+        return cleanEps({ 'tv/1':{ t:1, s:{ '1':[1, 'x', -2, 1], 'a':[1] }, n:['a', 1] }, 'movie/2':{ t:1, s:{} }, 'tv/3':'<b>' }); }""")
+    check('"tv/990"' in (gist["content"] or "") and syn == {"tv/1": {"t": 1, "s": {"1": [1]}, "n": None}},
+          f"avsnitt: synkas via gisten och okända värden ignoreras ({syn})")
     # Bevakningen: ett borttaget larm kommer inte tillbaka även när många nya larm kommit efter det.
     al = pg.evaluate("""() => { const saved = alerts; alerts = [];
         addAlert({ id:'exp|movie/1|netflix', text:'Försvinner' }); alerts[0].done = true;

@@ -1,6 +1,17 @@
 [
   {
     "date": "2026-11-30",
+    "title": "📋 Avsnitt med ✓ och Nästa på TV",
+    "changes": [
+      "Nytt i detaljvyn för serier: 📋 Avsnitt. Bocka av avsnitt säsong för säsong, eller hela säsongen på en gång.",
+      "Appen håller reda på var du är: det står ”fortsätt med S2 E4” i detaljvyn och på TV-knappen. Synkar du med GitHub följer det med till dina andra enheter.",
+      "I filmserierna finns 📺 Nästa på TV, som startar nästa film du inte sett direkt på TV:n.",
+      "✅ ”Allt på Netflix” (eller annan tjänst) visas för filmserier där alla filmer finns på dina tjänster – bra inför en maraton.",
+      "Marvel-listan har fått 2025 års animerade serier: Your Friendly Neighborhood Spider-Man, Eyes of Wakanda och Marvel Zombies."
+    ]
+  },
+  {
+    "date": "2026-11-30",
     "title": "📚 Stabilare filmserier",
     "changes": [
       "Byter du tjänster under ⚙︎ syns det direkt i filmserierna – inga gamla ”finns på …” ligger kvar.",

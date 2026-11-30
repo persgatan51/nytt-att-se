@@ -147,6 +147,8 @@
   .onext{color:var(--acc);font-weight:600}
   .ochk{flex:none;width:44px;height:44px;border-radius:999px;border:1px solid var(--line);background:var(--bg);color:var(--mut);font-size:18px}
   .ochk.on{background:var(--acc);border-color:var(--acc);color:#111;font-weight:700}
+  .oall{color:#3fb950;font-weight:600}
+  .epnone{flex:none;width:44px;text-align:center;font-size:11px}
   .wrapchips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
   .overlay h3,#alerts h3,#forYou h3{text-transform:none}
   .rank{position:absolute;left:6px;top:6px;background:var(--acc);color:#111;font-weight:800;border-radius:8px;padding:1px 8px;font-size:14px}
@@ -336,6 +338,7 @@
 
 <div class="sheet" id="detail"><div class="panel" id="detailBody"></div></div>
 
+<div class="sheet" id="epView"><div class="panel"><div class="pad" id="epBody"></div></div></div>
 <div class="sheet" id="orderView"><div class="panel"><div class="pad" id="orderBody"></div></div></div>
 <div class="sheet" id="personView"><div class="panel"><div class="pad" id="personBody"></div></div></div>
 
@@ -936,6 +939,11 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c=>({"&":"&amp;","<":"&lt;"
 const safeUrl = u => /^https?:\/\//i.test(String(u ?? "")) ? String(u) : "";
 // Följda personer (se "Följ en person" längre ner).
 let follows = cleanFollows(store.get("follows", {}));
+// 📋 Avsnitt som bockats av (se openEpisodes längre ned).
+let eps = cleanEps(store.get("eps", {}));
+const epNext = tid => (tid && eps[tid]?.n) || null;
+const epLabel = n => `S${n[0]} E${n[1]}`;
+const epLinkText = tid => "📋 Avsnitt" + (epNext(tid) ? ` · fortsätt med ${epLabel(epNext(tid))}` : "");
 const fmtDay = ts => new Date(ts*1000).toLocaleDateString("sv-SE",{ weekday:"long", day:"numeric", month:"long" });
 function dayLabel(ts){
   const d = new Date(ts*1000); d.setHours(0,0,0,0);
@@ -1147,6 +1155,7 @@ function openDetail(id,it){
       <div class="actions">
         <span id="trailerSlot" style="display:contents"></span>
         <span id="orderSlot" style="display:contents"></span>
+        ${cfg.tmdbKey && /^tv\/\d+$/.test(s.tmdbId || "") ? `<a href="#" id="openEpsLink">${epLinkText(s.tmdbId)}</a>` : ""}
         ${tvButtons(it)}
         ${buttons}
         <div class="markrow">
@@ -1171,6 +1180,7 @@ function openDetail(id,it){
   if (cfg.tmdbKey && s.tmdbId) $("similar").innerHTML = `<h3>Liknande på dina tjänster</h3><p class="m">Letar…</p>`;
   openSheet($("detail"));
   document.getElementById("closeDetail").onclick = e=>{ e.preventDefault(); closeTop(); };
+  if ($("openEpsLink")) $("openEpsLink").onclick = e => { e.preventDefault(); openEpisodes(it); };
   document.querySelectorAll("#detailBody [data-mark]").forEach(a => a.onclick = e => {
     e.preventDefault();
     const wasOn = a.classList.contains("on");
@@ -1297,18 +1307,25 @@ function toast(msg){
 }
 
 const tvItems = {};   // tmdbId -> titel, så att "Såg du klart?" vet vad som startades
-function tvButtons(it){
+// label: egen text för knappen, t.ex. "📺 Nästa på TV" i filmserierna. För serier där avsnitt bockats av
+// står det vilket avsnitt som är nästa ("Fortsätt S2 E4 på TV").
+function tvLabel(it, k, label){
+  const canPlay = (!(it.approx || {})[k] && safeUrl(it.links[k])) || (cfg.saKey && it.show.tmdbId);
+  const several = Object.keys(it.added).length > 1, n = epNext(it.show.tmdbId);
+  if (!canPlay) return "📺 Öppna "+svcLabel(k)+" på TV";
+  return (label || (n ? `📺 Fortsätt ${epLabel(n)} på TV` : "📺 Spela på TV")) + (several ? " ("+svcLabel(k)+")" : "");
+}
+function tvButtons(it, label){
   if (!TV || !tvInfo().paired) return "";
   if (it.show.tmdbId) tvItems[it.show.tmdbId] = it;
-  const approx = it.approx || {}, several = Object.keys(it.added).length > 1;
+  const approx = it.approx || {};
   return Object.keys(it.added).map(k => {
     // Direktlänk finns (RapidAPI-läget), eller kan slås upp vid klick om RapidAPI-nyckel finns.
     const direct = !approx[k] ? safeUrl(it.links[k]) : "";
     const canPlay = direct || (cfg.saKey && it.show.tmdbId);
     if (!canPlay && !APP_HOME[k]) return "";
-    const label = canPlay ? "📺 Spela på TV" + (several ? " ("+svcLabel(k)+")" : "") : "📺 Öppna "+svcLabel(k)+" på TV";
     return `<a href="#" class="tv" data-svc="${esc(k)}" data-tmdb="${esc(it.show.tmdbId||"")}"
-      data-url="${esc(direct)}">${label}</a>`;
+      data-url="${esc(direct)}">${tvLabel(it, k, label)}</a>`;
   }).join("");
 }
 
@@ -2552,7 +2569,7 @@ async function syncNow(){
   if (syncBusy){ syncAgain = true; return; }   // körs igen när den pågående synken är klar
   syncBusy = true; syncAgain = false; setSyncStatus("Synkar…");
   try{
-    let id = await findGist(), remote = {}, remoteFollows = {};
+    let id = await findGist(), remote = {}, remoteFollows = {}, remoteEps = {};
     if (id){
       let g;
       // Gisten glöms bara om den inte finns längre – inte vid nätfel eller hastighetsbegränsning.
@@ -2575,6 +2592,7 @@ async function syncNow(){
         if (!j || typeof j !== "object") throw unreadable;
         remote = j.marks && typeof j.marks === "object" ? j.marks : {};
         remoteFollows = cleanFollows(j.follows);
+        remoteEps = cleanEps(j.eps);
       }
     }
     // Slå ihop: för varje titel vinner den senaste ändringen.
@@ -2589,12 +2607,16 @@ async function syncNow(){
     // Följda personer: den senaste ändringen per person vinner (även "slutat följa").
     const mergedF = { ...follows };
     for (const [k, f] of Object.entries(remoteFollows)) if (!mergedF[k] || f.t > mergedF[k].t) mergedF[k] = f;
-    const localChanged = diff(merged, marks) || diff(mergedF, follows),
-          remoteChanged = !id || diff(merged, remote) || diff(mergedF, remoteFollows);
+    // Avsnitt: den senaste ändringen per serie vinner.
+    const mergedE = { ...eps };
+    for (const [k, v] of Object.entries(remoteEps)) if (!mergedE[k] || v.t > mergedE[k].t) mergedE[k] = v;
+    const localChanged = diff(merged, marks) || diff(mergedF, follows) || diff(mergedE, eps),
+          remoteChanged = !id || diff(merged, remote) || diff(mergedF, remoteFollows) || diff(mergedE, remoteEps);
     marks = merged; store.set("marks", marks);
     follows = mergedF; store.set("follows", follows);
+    eps = mergedE; store.set("eps", eps);
     if (remoteChanged){
-      const files = { [GIST_FILE]:{ content:JSON.stringify({ v:1, updated:new Date().toISOString(), marks, follows }) } };
+      const files = { [GIST_FILE]:{ content:JSON.stringify({ v:1, updated:new Date().toISOString(), marks, follows, eps }) } };
       if (!id){
         const g = await gh("/gists", { method:"POST", body:JSON.stringify({ description:"Nytt att se – markeringar (synk)", public:false, files }) });
         store.set("gistId", g.id);
@@ -3076,9 +3098,10 @@ const MCU = [
   ["t",122226,"Echo",2024],["m",533535,"Deadpool & Wolverine",2024],["t",138501,"Agatha All Along",2024],
   ["m",822119,"Captain America: Brave New World",2025],["t",202555,"Daredevil: Born Again",2025],["m",986056,"Thunderbolts*",2025],
   ["t",114471,"Ironheart",2025],["m",617126,"The Fantastic Four: First Steps",2025],["t",0,"Wonder Man",2026],
-  ["m",0,"Spider-Man: Brand New Day",2026],["m",0,"Avengers: Doomsday",2026]];
+  ["m",0,"Spider-Man: Brand New Day",2026],["m",0,"Avengers: Doomsday",2026],
+  ["t",0,"Your Friendly Neighborhood Spider-Man",2025],["t",0,"Eyes of Wakanda",2025],["t",0,"Marvel Zombies",2025]];
 // Kronologisk ordning (ungefär som tidslinjen på Disney+), som index i MCU-listan ovan.
-const MCU_CHRONO = [4,20,0,2,1,3,5,7,6,8,9,14,10,11,12,26,17,15,13,16,19,18,21,25,27,23,24,28,29,22,31,33,30,32,38,44,36,34,35,37,39,40,41,42,43,46,48,47,49,50,45,51,52,53,54];
+const MCU_CHRONO = [56,4,20,0,2,1,3,5,7,6,8,9,14,10,11,12,26,17,15,13,16,19,18,21,25,27,57,55,23,24,28,29,22,31,33,30,32,38,44,36,34,35,37,39,40,41,42,43,46,48,47,49,50,45,51,52,53,54];
 const ORDER_FEATURED = [
   { key:"mcu", name:"Marvel (MCU)", icon:"🦸" },
   { key:"c:645", name:"James Bond", icon:"🍸", has:/goldfinger/i, q:"James Bond" },
@@ -3192,10 +3215,10 @@ async function renderOrder(){
   const seq = ++orderSeq, g = $("listGrid"), st = $("listStatus");
   g.dataset.tab = "order"; st.style.display = "none";
   if (!cfg.tmdbKey){ g.innerHTML = ""; st.style.display = ""; st.textContent = "Filmserier i ordning kräver en TMDB-nyckel (⚙︎)."; return; }
-  const prog = {};
+  const prog = {}, avail = {};
   await Promise.all([...orderPinned.map(p => p.key), ...ORDER_FEATURED.map(f => f.key)].map(async k => {
     const d = orderMem[k] || (await bigCache.get("order|" + k))?.d;
-    if (d) prog[k] = orderProgress(d, store.get("orderChrono|" + k, false));
+    if (d){ prog[k] = orderProgress(d, store.get("orderChrono|" + k, false)); avail[k] = await orderAvail(d); }
   }));
   if (seq !== orderSeq || lists.tab !== "order") return;
   const started = k => isPinned(k) || prog[k]?.seen > 0;
@@ -3205,7 +3228,7 @@ async function renderOrder(){
     const p = prog[k], f = orderInfo(k);
     const sub = p ? (p.total && p.seen >= p.total ? `Alla ${p.total} sedda ✓` : `${p.seen} av ${p.total} sedda${p.next ? " · Nästa: " + p.next.show.title : ""}`) : "";
     return `<button type="button" class="orow" data-order="${esc(k)}"><span class="oico" aria-hidden="true">${f?.icon || "🎞️"}</span>
-      <span class="otxt"><b>${esc(nameOf(k))}</b>${sub ? `<span class="m">${esc(sub)}</span>` : ""}
+      <span class="otxt"><b>${esc(nameOf(k))}</b>${sub ? `<span class="m">${esc(sub)}</span>` : ""}${avail[k] ? `<span class="m oall">✅ ${esc(avail[k])}</span>` : ""}
       ${p?.total ? `<span class="obar"><i style="width:${Math.round(100*p.seen/p.total)}%"></i></span>` : ""}</span><span class="m" aria-hidden="true">›</span></button>`;
   };
   g.innerHTML = `<div class="orderlist">
@@ -3255,7 +3278,7 @@ async function openOrder(key, name){
     if (!alive()) return;
     const chrono = !!d.chrono && store.get("orderChrono|" + key, false);
     const all = orderedItems(d, chrono), out = all.filter(isOut), up = all.filter(it => !isOut(it));
-    const p = orderProgress(d, chrono), pin = isPinned(key);
+    const p = orderProgress(d, chrono), pin = isPinned(key), allOn = allOnText(out);
     const chip = (v, on, txt) => `<button type="button" data-ochr="${v}" class="${on ? "on" : ""}" aria-pressed="${on}">${txt}</button>`;
     const line = (it, n) => {
       const id = orderId(it), seen = orderSeen(it), next = it === p.next, keys = Object.keys(it.added);
@@ -3273,8 +3296,10 @@ async function openOrder(key, name){
       <div class="m">${out.length} ${out.length === 1 ? "titel" : "titlar"}${p.total ? ` · ${p.seen} av ${p.total} sedda` : ""}</div>
       ${p.total ? `<span class="obar big"><i style="width:${Math.round(100*p.seen/p.total)}%"></i></span>` : ""}
       ${d.chrono ? `<div class="wrapchips">${chip("0", !chrono, "Premiärordning")}${chip("1", chrono, "Kronologisk")}</div>` : ""}
+      ${allOn ? `<div class="m oall">✅ ${esc(allOn)} – perfekt för en maraton</div>` : ""}
       <div class="actions" style="margin-top:8px">
         ${p.next ? `<a href="#" id="orderNext">▶ Nästa: ${esc(p.next.show.title)}</a>` : ""}
+        ${p.next ? tvButtons(p.next, "📺 Nästa på TV") : ""}
         <a href="#" id="orderPin" class="${pin ? "on" : ""}">${pin ? "✓ I dina serier" : "📌 Lägg till i dina serier"}</a></div>
       <div class="olist">${out.map((it, n) => line(it, n)).join("") || `<div class="msg">Inga utgivna titlar än.</div>`}</div>
       ${up.length ? `<h3>📅 Kommande</h3><div class="olist">${up.map(it => `<div class="oitem"><button type="button" class="oopen" data-ou="${up.indexOf(it)}">
@@ -3303,6 +3328,140 @@ async function openOrder(key, name){
     await fillServices(todo.slice(0, 12), alive);
     draw();
   }
+}
+
+// ✅ "Allt på Max": finns alla utgivna titlar på en och samma av dina tjänster (eller åtminstone på någon av dem)?
+// I filmserie-vyn räknas det från tjänsteuppslaget. Ingen text förrän alla titlar har slagits upp.
+function allOnText(out){
+  if (!out.length || out.some(it => it.pending)) return "";
+  const keys = out.map(it => Object.keys(it.added));
+  if (keys.some(k => !k.length)) return "";
+  const one = keys[0].find(k => keys.every(ks => ks.includes(k)));
+  return one ? "Allt på " + svcLabel(one) : "Allt finns på dina tjänster";
+}
+// Översikten använder bara sparade uppslag (högst en vecka gamla), så den gör inga nya anrop.
+async function orderAvail(d){
+  const out = d.items.filter(isOut);
+  if (!out.length) return "";
+  const names = await Promise.all(out.map(async it => {
+    const c = await bigCache.get("prov|" + it.show.tmdbId);
+    return c && Date.now() - c.t < 7*864e5 ? c.names : providerCache[it.show.tmdbId] || null;
+  }));
+  if (names.some(n => !Array.isArray(n))) return "";
+  const on = (svc, n) => n.some(x => svc.match.test(x));
+  const one = mine().find(svc => names.every(n => on(svc, n)));
+  if (one) return "Allt på " + one.label;
+  return names.every(n => mine().some(svc => on(svc, n))) ? "Allt finns på dina tjänster" : "";
+}
+
+// ---------- 📋 Avsnitt: bocka av avsnitt i en serie ----------
+// Sparas per serie som { t, s:{ "1":[1,2,3] }, n:[säsong, avsnitt] } där n är nästa avsnitt efter det senast sedda.
+// Synkas via gisten (den senaste ändringen per serie vinner).
+function cleanEps(o){
+  const out = {};
+  for (const [k, v] of Object.entries(o && typeof o === "object" ? o : {})){
+    if (!/^tv\/\d+$/.test(k) || !v || typeof v !== "object" || !Number.isFinite(v.t)) continue;
+    const s = {};
+    for (const [sn, list] of Object.entries(v.s && typeof v.s === "object" ? v.s : {})){
+      if (!/^\d{1,3}$/.test(sn) || !Array.isArray(list)) continue;
+      const l = [...new Set(list.filter(n => Number.isInteger(n) && n > 0 && n < 1000))].sort((a, b) => a - b);
+      if (l.length) s[sn] = l;
+    }
+    const n = Array.isArray(v.n) && v.n.length === 2 && v.n.every(x => Number.isInteger(x) && x > 0 && x < 1000) ? v.n : null;
+    out[k] = { t:v.t, s, n };
+  }
+  return out;
+}
+// Nästa avsnitt efter det senast sedda, med antal avsnitt per säsong från TMDB. null = inget sett, eller allt sett.
+function epCompute(seen, seasons){
+  let last = null;
+  for (const se of seasons) for (const e of seen[se.n] || []) if (!last || se.n > last[0] || (se.n === last[0] && e > last[1])) last = [se.n, e];
+  if (!last) return null;
+  const cur = seasons.find(se => se.n === last[0]);
+  if (cur && last[1] < cur.c) return [last[0], last[1] + 1];
+  const nx = seasons.find(se => se.n > last[0] && se.c > 0);
+  return nx ? [nx.n, 1] : null;
+}
+function setEps(tid, season, nums, on, seasons){
+  const prev = eps[tid] || { s:{} }, s = { ...prev.s }, set = new Set(s[season] || []);
+  for (const e of nums) on ? set.add(e) : set.delete(e);
+  if (set.size) s[season] = [...set].sort((a, b) => a - b); else delete s[season];
+  eps[tid] = { t:Date.now(), s, n:epCompute(s, seasons) };
+  store.set("eps", eps); queueSync();
+  // Detaljvyn under: uppdatera "fortsätt med" och TV-knapparna.
+  if ($("detail").dataset.cur === tid){
+    if ($("openEpsLink")) $("openEpsLink").textContent = epLinkText(tid);
+    const it = tvItems[tid];
+    if (it) document.querySelectorAll("#detailBody a.tv:not(.trailer)").forEach(a => { if (a.dataset.tmdb === tid) a.textContent = tvLabel(it, a.dataset.svc); });
+  }
+}
+let epSeq = 0;
+async function openEpisodes(it, season){
+  const tid = it.show.tmdbId, seq = ++epSeq, body = $("epBody"), title = it.show.title || "Serie";
+  body.innerHTML = `<h2>📋 ${esc(title)}</h2><div class="msg">Hämtar avsnitten…</div>`;
+  body.parentElement.scrollTop = 0;
+  openSheet($("epView"));
+  const alive = () => seq === epSeq && $("epView").classList.contains("open");
+  const fail = e => { if (seq === epSeq) body.innerHTML = `<h2>📋 ${esc(title)}</h2><div class="msg">${esc(e.message)}</div>
+    <div class="actions"><a href="#" id="closeEps">Stäng</a></div>`; if ($("closeEps")) $("closeEps").onclick = ev => { ev.preventDefault(); closeTop(); }; };
+  let seasons;
+  try{
+    const c = await bigCache.get("seasons|" + tid);
+    if (c && Date.now() - c.t < 864e5) seasons = c.seasons;
+    else{
+      const j = await tmdbGet("/" + tid, { language:"sv-SE" });
+      seasons = (j.seasons || []).filter(x => x.season_number > 0 && x.episode_count > 0)
+        .map(x => ({ n:+x.season_number, c:+x.episode_count, name:String(x.name || "") }));
+      bigCache.set("seasons|" + tid, { t:Date.now(), seasons });
+    }
+  }catch(e){ return fail(e); }
+  if (!alive()) return;
+  if (!seasons.length) return fail(new Error("TMDB har inga avsnitt för den här serien än."));
+  let cur = season || epNext(tid)?.[0] || seasons[0].n;
+  if (!seasons.some(x => x.n === cur)) cur = seasons[0].n;
+  const loaded = {};
+  const load = n => loaded[n] ||= tmdbGet(`/${tid}/season/${n}`, { language:"sv-SE" })
+    .then(j => (j.episodes || []).filter(e => e.episode_number > 0))
+    .catch(e => { delete loaded[n]; throw e; });
+  const draw = async () => {
+    if (!alive()) return;
+    const n = epNext(tid);
+    const head = `<h2>📋 ${esc(title)}</h2>
+      ${n ? `<div class="m onext">▶ Fortsätt med ${epLabel(n)}</div>` : ""}
+      <div class="wrapchips">${seasons.map(x => `<button type="button" data-es="${x.n}" class="${x.n === cur ? "on" : ""}" aria-pressed="${x.n === cur}">Säsong ${x.n}</button>`).join("")}</div>`;
+    let list;
+    try{ list = await load(cur); }
+    catch(e){ if (alive()) { body.innerHTML = head + `<div class="msg">${esc(e.message)}</div>`; wire(); } return; }
+    if (!alive()) return;
+    const seen = new Set(eps[tid]?.s?.[cur] || []), today = dayKey();
+    const aired = list.filter(e => e.air_date && e.air_date <= today);
+    const allSeen = aired.length && aired.every(e => seen.has(e.episode_number));
+    body.innerHTML = head + `
+      ${aired.length ? `<div class="actions" style="margin-top:4px"><a href="#" id="epAll">${allSeen ? "Avmarkera säsongen" : "✓ Hela säsongen sedd"}</a></div>` : ""}
+      <div class="olist">${list.map(e => {
+        const en = e.episode_number, on = seen.has(en), out = e.air_date && e.air_date <= today, isNext = n && n[0] === cur && n[1] === en;
+        const when = e.air_date ? (out ? new Date(e.air_date + "T12:00:00").toLocaleDateString("sv-SE", { day:"numeric", month:"short", year:"numeric" }) : premText(e.air_date)) : "Datum saknas";
+        return `<div class="oitem${on ? " seen" : ""}${isNext ? " next" : ""}"><div class="oopen">
+          <span class="otxt"><b>${en}. ${esc(e.name || "Avsnitt " + en)}</b>
+          <span class="m">${esc(when)}${e.runtime ? " · " + (+e.runtime) + " min" : ""}${isNext ? ` · <span class="onext">▶ Nästa</span>` : ""}</span></span></div>
+          ${out ? `<button type="button" class="ochk${on ? " on" : ""}" data-ee="${en}" aria-pressed="${on}" aria-label="${on ? "Sett" : "Markera som sett"}: avsnitt ${en}">✓</button>`
+                : `<span class="m epnone">Inte ute</span>`}</div>`; }).join("") || `<div class="msg">Inga avsnitt i säsongen än.</div>`}</div>
+      <p class="tip">Tryck ✓ för det du sett. Nästa avsnitt visas i detaljvyn och på TV-knappen.</p>
+      <div class="actions"><a href="#" id="closeEps">Stäng</a></div>`;
+    wire();
+    body.querySelectorAll("[data-ee]").forEach(b => b.onclick = () => {
+      const en = +b.dataset.ee; setEps(tid, cur, [en], !seen.has(en), seasons); draw(); });
+    if ($("epAll")) $("epAll").onclick = e => { e.preventDefault();
+      setEps(tid, cur, aired.map(x => x.episode_number), !allSeen, seasons);
+      if (!allSeen && !epNext(tid) && seasons[seasons.length - 1].n === cur) toast("Alla avsnitt sedda 🎉");
+      draw(); };
+  };
+  const wire = () => {
+    body.querySelectorAll("[data-es]").forEach(b => b.onclick = () => { cur = +b.dataset.es; draw(); });
+    if ($("closeEps")) $("closeEps").onclick = e => { e.preventDefault(); closeTop(); };
+  };
+  redraws.epView = draw;
+  draw();
 }
 
 function renderHousehold(){
