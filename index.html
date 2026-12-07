@@ -3263,6 +3263,15 @@ async function searchOrder(q){
 }
 
 // En filmserie: numrerad lista med ✓ för det du sett, "Nästa" och var titlarna finns.
+// Väljare för den knapp i root som har fokus nu, så att den kan få fokus igen efter en omritning
+// (t.ex. när tjänsteuppslaget ritar om listan medan man bläddrar med tangentbord eller skärmläsare).
+function focusSel(root){
+  const a = document.activeElement;
+  if (!a || !root.contains(a)) return null;
+  if (a.id) return "#" + CSS.escape(a.id);
+  for (const k of ["os", "oi", "ou", "ochr", "ee", "es"]) if (a.dataset[k] !== undefined) return `[data-${k}="${CSS.escape(a.dataset[k])}"]`;
+  return null;
+}
 let orderViewSeq = 0;
 async function openOrder(key, name){
   const seq = ++orderViewSeq, body = $("orderBody");
@@ -3274,8 +3283,9 @@ async function openOrder(key, name){
   catch(e){ if (seq === orderViewSeq) body.innerHTML = `<h2>${esc(orderInfo(key)?.name || name || "")}</h2><div class="msg">${esc(e.message)}</div>`; return; }
   if (seq !== orderViewSeq) return;
   const alive = () => seq === orderViewSeq && $("orderView").classList.contains("open");
-  const draw = () => {
+  const draw = focus => {
     if (!alive()) return;
+    focus ||= focusSel(body);
     const chrono = !!d.chrono && store.get("orderChrono|" + key, false);
     const all = orderedItems(d, chrono), out = all.filter(isOut), up = all.filter(it => !isOut(it));
     const p = orderProgress(d, chrono), pin = isPinned(key), allOn = allOnText(out);
@@ -3314,10 +3324,12 @@ async function openOrder(key, name){
       setMark(orderId(it), it, "seen");
       if (!was && !isPinned(key)) pinOrder(key, orderInfo(key)?.name || d.name);
       toast(was ? "Markeringen borttagen" : "Markerad som sedd ✓");
-      draw(); render();
+      draw(`[data-os="${b.dataset.os}"]`); render();
     });
-    body.querySelectorAll("[data-ochr]").forEach(b => b.onclick = () => { store.set("orderChrono|" + key, b.dataset.ochr === "1"); draw(); });
-    $("orderPin").onclick = e => { e.preventDefault(); pinOrder(key, orderInfo(key)?.name || d.name, !pin); draw(); };
+    body.querySelectorAll("[data-ochr]").forEach(b => b.onclick = () => { store.set("orderChrono|" + key, b.dataset.ochr === "1"); draw(`[data-ochr="${b.dataset.ochr}"]`); });
+    $("orderPin").onclick = e => { e.preventDefault(); pinOrder(key, orderInfo(key)?.name || d.name, !pin); draw("#orderPin"); };
+    // Fokus tillbaka till knappen man tryckte på, i stället för överst i rutan.
+    if (focus) body.querySelector(focus)?.focus({ preventScroll:true });
     if ($("orderNext")) $("orderNext").onclick = e => { e.preventDefault(); openDetail(orderId(p.next), p.next); };
     $("closeOrder").onclick = e => { e.preventDefault(); closeTop(); };
   };
@@ -3339,13 +3351,13 @@ function allOnText(out){
   const one = keys[0].find(k => keys.every(ks => ks.includes(k)));
   return one ? "Allt på " + svcLabel(one) : "Allt finns på dina tjänster";
 }
-// Översikten använder bara sparade uppslag (högst en vecka gamla), så den gör inga nya anrop.
+// Översikten använder bara sparade uppslag (högst två dygn gamla, som längst de sparas), så den gör inga nya anrop.
 async function orderAvail(d){
   const out = d.items.filter(isOut);
   if (!out.length) return "";
   const names = await Promise.all(out.map(async it => {
     const c = await bigCache.get("prov|" + it.show.tmdbId);
-    return c && Date.now() - c.t < 7*864e5 ? c.names : providerCache[it.show.tmdbId] || null;
+    return c && Date.now() - c.t < 2*864e5 ? c.names : providerCache[it.show.tmdbId] || null;
   }));
   if (names.some(n => !Array.isArray(n))) return "";
   const on = (svc, n) => n.some(x => svc.match.test(x));
@@ -3373,22 +3385,29 @@ function cleanEps(o){
   return out;
 }
 // Nästa avsnitt efter det senast sedda, med antal avsnitt per säsong från TMDB. null = inget sett, eller allt sett.
-function epCompute(seen, seasons){
+// aired = senast sända avsnittet [säsong, avsnitt] (TMDB:s last_episode_to_air). TMDB:s episode_count räknar
+// även aviserade avsnitt, så utan gränsen kunde "Fortsätt med S3 E5" visas för ett avsnitt som inte sänts än.
+// aired === undefined = okänt (gammal cache), då räknas alla avsnitt.
+function epCompute(seen, seasons, aired){
   let last = null;
   for (const se of seasons) for (const e of seen[se.n] || []) if (!last || se.n > last[0] || (se.n === last[0] && e > last[1])) last = [se.n, e];
   if (!last) return null;
+  const cnt = se => aired === undefined ? se.c : !aired ? 0 : se.n < aired[0] ? se.c : se.n === aired[0] ? Math.min(se.c, aired[1]) : 0;
   const cur = seasons.find(se => se.n === last[0]);
-  if (cur && last[1] < cur.c) return [last[0], last[1] + 1];
-  const nx = seasons.find(se => se.n > last[0] && se.c > 0);
+  if (cur && last[1] < cnt(cur)) return [last[0], last[1] + 1];
+  const nx = seasons.find(se => se.n > last[0] && cnt(se) > 0);
   return nx ? [nx.n, 1] : null;
 }
-function setEps(tid, season, nums, on, seasons){
+function setEps(tid, season, nums, on, seasons, aired){
   const prev = eps[tid] || { s:{} }, s = { ...prev.s }, set = new Set(s[season] || []);
   for (const e of nums) on ? set.add(e) : set.delete(e);
   if (set.size) s[season] = [...set].sort((a, b) => a - b); else delete s[season];
-  eps[tid] = { t:Date.now(), s, n:epCompute(s, seasons) };
+  eps[tid] = { t:Date.now(), s, n:epCompute(s, seasons, aired) };
   store.set("eps", eps); queueSync();
-  // Detaljvyn under: uppdatera "fortsätt med" och TV-knapparna.
+  epRefreshDetail(tid);
+}
+// Detaljvyn under: uppdatera "fortsätt med" och TV-knapparna.
+function epRefreshDetail(tid){
   if ($("detail").dataset.cur === tid){
     if ($("openEpsLink")) $("openEpsLink").textContent = epLinkText(tid);
     const it = tvItems[tid];
@@ -3402,42 +3421,54 @@ async function openEpisodes(it, season){
   body.parentElement.scrollTop = 0;
   openSheet($("epView"));
   const alive = () => seq === epSeq && $("epView").classList.contains("open");
-  const fail = e => { if (seq === epSeq) body.innerHTML = `<h2>📋 ${esc(title)}</h2><div class="msg">${esc(e.message)}</div>
-    <div class="actions"><a href="#" id="closeEps">Stäng</a></div>`; if ($("closeEps")) $("closeEps").onclick = ev => { ev.preventDefault(); closeTop(); }; };
-  let seasons;
+  const fail = e => { if (seq !== epSeq) return; body.innerHTML = `<h2>📋 ${esc(title)}</h2><div class="msg">${esc(e.message)}</div>
+    <div class="actions"><a href="#" id="closeEps">Stäng</a></div>`; $("closeEps").onclick = ev => { ev.preventDefault(); closeTop(); }; };
+  let seasons, aired;
   try{
     const c = await bigCache.get("seasons|" + tid);
-    if (c && Date.now() - c.t < 864e5) seasons = c.seasons;
+    if (c && Date.now() - c.t < 864e5 && "aired" in c){ seasons = c.seasons; aired = c.aired; }
     else{
       const j = await tmdbGet("/" + tid, { language:"sv-SE" });
       seasons = (j.seasons || []).filter(x => x.season_number > 0 && x.episode_count > 0)
         .map(x => ({ n:+x.season_number, c:+x.episode_count, name:String(x.name || "") }));
-      bigCache.set("seasons|" + tid, { t:Date.now(), seasons });
+      // Senast sända avsnittet. Ett specialavsnitt (säsong 0) säger inget om de vanliga säsongerna.
+      const l = j.last_episode_to_air;
+      aired = !l ? null : +l.season_number > 0 && +l.episode_number > 0 ? [+l.season_number, +l.episode_number] : undefined;
+      bigCache.set("seasons|" + tid, { t:Date.now(), seasons, aired:aired === undefined ? "?" : aired });
     }
+    if (aired === "?") aired = undefined;
   }catch(e){ return fail(e); }
   if (!alive()) return;
   if (!seasons.length) return fail(new Error("TMDB har inga avsnitt för den här serien än."));
+  // Räkna om nästa avsnitt när säsongslistan hämtats: ett nytt avsnitt kan ha sänts sedan sist.
+  // Tidsstämpeln ändras inte, eftersom inget har bockats av (synken skriver då inte över andra enheters ✓).
+  if (eps[tid]){
+    const n2 = epCompute(eps[tid].s, seasons, aired);
+    if (JSON.stringify(n2) !== JSON.stringify(eps[tid].n)){ eps[tid] = { ...eps[tid], n:n2 }; store.set("eps", eps); epRefreshDetail(tid); }
+  }
   let cur = season || epNext(tid)?.[0] || seasons[0].n;
   if (!seasons.some(x => x.n === cur)) cur = seasons[0].n;
   const loaded = {};
   const load = n => loaded[n] ||= tmdbGet(`/${tid}/season/${n}`, { language:"sv-SE" })
     .then(j => (j.episodes || []).filter(e => e.episode_number > 0))
     .catch(e => { delete loaded[n]; throw e; });
-  const draw = async () => {
+  // focus: väljare för knappen som ska ha fokus efter omritningen (annars hamnar tangentbord och skärmläsare överst).
+  const draw = async focus => {
     if (!alive()) return;
+    focus ||= focusSel(body);
     const n = epNext(tid);
     const head = `<h2>📋 ${esc(title)}</h2>
       ${n ? `<div class="m onext">▶ Fortsätt med ${epLabel(n)}</div>` : ""}
       <div class="wrapchips">${seasons.map(x => `<button type="button" data-es="${x.n}" class="${x.n === cur ? "on" : ""}" aria-pressed="${x.n === cur}">Säsong ${x.n}</button>`).join("")}</div>`;
     let list;
     try{ list = await load(cur); }
-    catch(e){ if (alive()) { body.innerHTML = head + `<div class="msg">${esc(e.message)}</div>`; wire(); } return; }
+    catch(e){ if (alive()) { body.innerHTML = head + `<div class="msg">${esc(e.message)}</div>`; wire(); if (focus) body.querySelector(focus)?.focus({ preventScroll:true }); } return; }
     if (!alive()) return;
     const seen = new Set(eps[tid]?.s?.[cur] || []), today = dayKey();
-    const aired = list.filter(e => e.air_date && e.air_date <= today);
-    const allSeen = aired.length && aired.every(e => seen.has(e.episode_number));
+    const airedEps = list.filter(e => e.air_date && e.air_date <= today);
+    const allSeen = airedEps.length && airedEps.every(e => seen.has(e.episode_number));
     body.innerHTML = head + `
-      ${aired.length ? `<div class="actions" style="margin-top:4px"><a href="#" id="epAll">${allSeen ? "Avmarkera säsongen" : "✓ Hela säsongen sedd"}</a></div>` : ""}
+      ${airedEps.length ? `<div class="actions" style="margin-top:4px"><a href="#" id="epAll">${allSeen ? "Avmarkera säsongen" : "✓ Hela säsongen sedd"}</a></div>` : ""}
       <div class="olist">${list.map(e => {
         const en = e.episode_number, on = seen.has(en), out = e.air_date && e.air_date <= today, isNext = n && n[0] === cur && n[1] === en;
         const when = e.air_date ? (out ? new Date(e.air_date + "T12:00:00").toLocaleDateString("sv-SE", { day:"numeric", month:"short", year:"numeric" }) : premText(e.air_date)) : "Datum saknas";
@@ -3449,15 +3480,16 @@ async function openEpisodes(it, season){
       <p class="tip">Tryck ✓ för det du sett. Nästa avsnitt visas i detaljvyn och på TV-knappen.</p>
       <div class="actions"><a href="#" id="closeEps">Stäng</a></div>`;
     wire();
+    if (focus) body.querySelector(focus)?.focus({ preventScroll:true });
     body.querySelectorAll("[data-ee]").forEach(b => b.onclick = () => {
-      const en = +b.dataset.ee; setEps(tid, cur, [en], !seen.has(en), seasons); draw(); });
+      const en = +b.dataset.ee; setEps(tid, cur, [en], !seen.has(en), seasons, aired); draw(`[data-ee="${en}"]`); });
     if ($("epAll")) $("epAll").onclick = e => { e.preventDefault();
-      setEps(tid, cur, aired.map(x => x.episode_number), !allSeen, seasons);
+      setEps(tid, cur, airedEps.map(x => x.episode_number), !allSeen, seasons, aired);
       if (!allSeen && !epNext(tid) && seasons[seasons.length - 1].n === cur) toast("Alla avsnitt sedda 🎉");
-      draw(); };
+      draw("#epAll"); };
   };
   const wire = () => {
-    body.querySelectorAll("[data-es]").forEach(b => b.onclick = () => { cur = +b.dataset.es; draw(); });
+    body.querySelectorAll("[data-es]").forEach(b => b.onclick = () => { cur = +b.dataset.es; draw(`[data-es="${cur}"]`); });
     if ($("closeEps")) $("closeEps").onclick = e => { e.preventDefault(); closeTop(); };
   };
   redraws.epView = draw;
@@ -3959,7 +3991,7 @@ document.addEventListener("visibilitychange", () => {
 if (store.get("pruneDay", "") !== dayKey()){
   store.set("pruneDay", dayKey());
   // Nyhetsflöden (feed4|…) för gamla inställningar tas bort efter en vecka.
-  setTimeout(() => bigCache.prune(["prov|", "recs|", "hh|", "len|", "feed4|", "svl|"],
+  setTimeout(() => bigCache.prune(["prov|", "recs|", "hh|", "len|", "feed4|", "svl|", "seasons|"],
     (k, v) => !(v && Date.now() - v.t < (/^(len|svl)\|/.test(k) ? 30 : k.startsWith("feed") ? 7 : 2)*864e5)), 5000);
 }
 // Markeringar som synkades in innan cleanItem fanns rensas en gång.

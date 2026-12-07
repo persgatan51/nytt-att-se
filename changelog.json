@@ -1,5 +1,15 @@
 [
   {
+    "date": "2026-12-07",
+    "title": "📋 Rättare ”fortsätt med” i avsnitten",
+    "changes": [
+      "”Fortsätt med S3 E5” visas bara när avsnittet faktiskt har sänts. Har du sett allt som finns ute står det inget förrän nästa avsnitt kommer.",
+      "När ett nytt avsnitt har kommit och du öppnar 📋 Avsnitt uppdateras ”fortsätt med” och TV-knappen direkt.",
+      "Bockar du av med ✓ i avsnitten eller i filmserierna stannar du kvar på samma rad – bra för dig som använder tangentbord eller skärmläsare.",
+      "Appen städar bort gamla säsongslistor, och ”✅ Allt på …” i filmserierna bygger bara på färska uppgifter."
+    ]
+  },
+  {
     "date": "2026-11-30",
     "title": "📋 Avsnitt med ✓ och Nästa på TV",
     "changes": [

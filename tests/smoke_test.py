@@ -106,7 +106,8 @@ def tmdb(route):
         if n == 712: body={"results":[mk(i) for i in (440,440,441,441,442,443)]}   # TMDB kan ge samma förslag två gånger
         if n == 713: body={"results":[mk(i) for i in (451,453,455)]}   # bara titlar som inte finns på dina tjänster
     elif path == "/tv/990":   # 📋 Avsnitt: två säsonger (plus specialavsnitt som inte ska visas)
-        body={"id":990,"name":"Avsnittsserie","seasons":[{"season_number":0,"episode_count":4,"name":"Special"},
+        body={"id":990,"name":"Avsnittsserie","last_episode_to_air":{"season_number":2,"episode_number":1},
+              "seasons":[{"season_number":0,"episode_count":4,"name":"Special"},
               {"season_number":1,"episode_count":3,"name":"Säsong 1"},{"season_number":2,"episode_count":2,"name":"Säsong 2"}]}
     elif re.match(r"^/tv/990/season/[12]$", path):
         fut = time.strftime("%Y-%m-%d", time.localtime(time.time()+86400*10))
@@ -949,6 +950,12 @@ with sync_playwright() if False else __import__("playwright.sync_api", fromlist=
     pg.evaluate("closeSheets(); pinOrder('c:646', 'Testserien'); renderLists()"); pg.wait_for_timeout(500)
     ov = [pg.locator("#listGrid [data-order='c:646'] .oall").all_inner_texts(), pg.locator("#listGrid [data-order='c:645'] .oall").count()]
     pg.evaluate("pinOrder('c:646', '', false); renderLists()")
+    # Fokus stannar på ✓-knappen i filmserien efter att listan ritats om (tangentbord och skärmläsare).
+    pg.evaluate("openOrder('c:646', 'Testserien')"); pg.wait_for_selector("#orderBody [data-os='1']", timeout=3000)
+    pg.click("#orderBody [data-os='1']"); pg.wait_for_timeout(150)
+    of = pg.evaluate("() => { const a = document.activeElement?.dataset?.os || null; redraws.orderView(); return [a, document.activeElement?.dataset?.os || null]; }")
+    pg.click("#orderBody [data-os='1']"); pg.wait_for_timeout(100); pg.evaluate("closeSheets()")
+    check(of == ["1", "1"], f"filmserier: fokus stannar på ✓ efter omritning ({of})")
     check(allv == ["✅ Allt på Netflix – perfekt för en maraton"] and ov == [["✅ Allt på Netflix"], 0], f"filmserier: Allt på Netflix visas ({allv}, {ov})")
     # 📋 Avsnitt: bocka av, nästa avsnitt, hela säsongen och synk.
     pg.evaluate("""() => { closeSheets(); openDetail('tmdb:tv/990', { show:{ showType:'series', tmdbId:'tv/990', title:'Avsnittsserie', imageSet:{} },
@@ -963,6 +970,21 @@ with sync_playwright() if False else __import__("playwright.sync_api", fromlist=
     pg.click("#epBody [data-es='2']"); pg.wait_for_selector("#epBody .epnone", timeout=3000)
     ep4 = [pg.locator("#epBody [data-ee]").count(), pg.locator("#epBody .epnone").inner_text()]
     check(ep3 == [[2, 1], [1, 2, 3]] and ep4 == [1, "Inte ute"], f"avsnitt: hela säsongen och avsnitt som inte kommit ut ({ep3}, {ep4})")
+    # Veckokontroll 7/12: aviserade men inte sända avsnitt räknas inte som "nästa", och fokus stannar på ✓.
+    pg.click("#epBody [data-ee='1']"); pg.wait_for_timeout(150)
+    ep5 = pg.evaluate("[eps['tv/990'].n, document.activeElement?.dataset?.ee || null, $('openEpsLink').textContent]")
+    check(ep5 == [None, "1", "📋 Avsnitt"], f"avsnitt: inget 'nästa' för avsnitt som inte sänts, fokus kvar på ✓ ({ep5})")
+    ec = pg.evaluate("""() => { const ss = [{ n:1, c:3 }, { n:2, c:4 }], s = { '1':[1, 2, 3] };
+        return [epCompute(s, ss, [2, 2]), epCompute({ '2':[2] }, ss, [2, 2]), epCompute(s, ss, null), epCompute(s, ss, undefined), epCompute({ '1':[2] }, ss, [1, 2])]; }""")
+    check(ec == [[2, 1], None, None, [2, 1], None], f"avsnitt: nästa avsnitt begränsas till det senast sända ({ec})")
+    pg.evaluate("closeSheets()")
+    # Nästa avsnitt räknas om när avsnittslistan öppnas (t.ex. efter ett nytt avsnitt), utan att tidsstämpeln ändras.
+    rc = pg.evaluate("""async () => { eps['tv/990'] = { t:5, s:{ '1':[1, 2, 3], '2':[1] }, n:[2, 2] };
+        openDetail('tmdb:tv/990', { show:{ showType:'series', tmdbId:'tv/990', title:'Avsnittsserie', imageSet:{} }, added:{ netflix:0 }, links:{}, approx:{}, search:true });
+        openEpisodes(tvItems['tv/990'] || { show:{ tmdbId:'tv/990', title:'Avsnittsserie' } });
+        await new Promise(r => setTimeout(r, 600));
+        return [eps['tv/990'].n, eps['tv/990'].t, $('openEpsLink').textContent]; }""")
+    check(rc == [None, 5, "📋 Avsnitt"], f"avsnitt: nästa avsnitt räknas om när listan öppnas ({rc})")
     pg.evaluate("closeSheets()")
     syn = pg.evaluate("""async () => { await syncNow();
         return cleanEps({ 'tv/1':{ t:1, s:{ '1':[1, 'x', -2, 1], 'a':[1] }, n:['a', 1] }, 'movie/2':{ t:1, s:{} }, 'tv/3':'<b>' }); }""")
@@ -999,6 +1021,10 @@ check("LOAD_CACHE_ONLY" not in main_kt and "LOAD_CACHE_ELSE_NETWORK" in main_kt 
 check(re.search(r"shareWorker\.execute \{\s*val title = ytTitle", main_kt) is not None, "Android: YouTube-uppslaget har en egen tråd")
 check("restarts.size >= 2" in main_kt.split("onRenderProcessGone", 1)[1], "Android: högst två omstarter av renderaren per minut")
 check('getString("pin", null)' in tv_kt and 'putString("pin|$host"' not in tv_kt, "Android: TV:ns nyckel knyts inte till IP-adressen")
+
+# Veckokontroll 7/12: säsongslistor rensas som andra cacheposter, och översikten litar bara på uppslag som finns kvar.
+SRC = (ROOT / "index.html").read_text()
+check('"seasons|"]' in SRC and "c.t < 2*864e5 ? c.names" in SRC, "cache: säsongslistor rensas och Allt på … använder högst två dygn gamla uppslag")
 
 # Hemskärmsikoner: PNG i 192 och 512 px, en maskable och en apple-touch-icon.
 man = json.loads((ROOT / "manifest.json").read_text())
