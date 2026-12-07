@@ -1331,10 +1331,11 @@ function tvButtons(it, label){
 
 // Netflix-appen på TV:n öppnar bara rätt titel om länken slutar med ?source=30,
 // annars öppnas appen och visar det man såg senast.
-function tvLink(svc, url){
+// Ett avsnitt (episode = true) startas med /watch/<avsnitts-id>, så att just det avsnittet spelas.
+function tvLink(svc, url, episode = false){
   if (svc === "netflix"){
     const id = (url.match(/netflix\.com\/(?:[a-z-]+\/)?(?:title|watch)\/(\d+)/) || [])[1];
-    if (id) return `https://www.netflix.com/title/${id}?source=30`;
+    if (id) return `https://www.netflix.com/${episode ? "watch" : "title"}/${id}?source=30`;
   }
   return url;
 }
@@ -1355,22 +1356,86 @@ async function lookupDirectLink(svc, tmdbId){
   return link;
 }
 
+// ▶ Rätt avsnitt på TV:n: Streaming Availability har länkar per avsnitt (series_granularity=episode).
+// Säsonger och avsnitt saknar nummer i svaret, så säsongen tas från namnet ("Season 2") eller ordningen,
+// och avsnittet från ordningen. Ett anrop per serie och dygn, och bara när man trycker.
+// Svar: { links:{ tjänst:{ "säsong|avsnitt":länk } }, counts:{ säsong:antal avsnitt } }.
+async function episodeLinks(tmdbId){
+  const c = await bigCache.get("epl|" + tmdbId);
+  if (c && Date.now() - c.t < 864e5) return c;
+  const show = await sa("/shows/" + tmdbId, { country:COUNTRY, series_granularity:"episode" });
+  const links = {}, counts = {}, seasons = Array.isArray(show.seasons) ? show.seasons : [];
+  const usable = o => o?.service?.id && o.type !== "rent" && o.type !== "buy";
+  let idx = 0;
+  seasons.forEach(se => {
+    // "Specials" och liknande har inget säsongsnummer och skulle annars tas för säsong 1.
+    const t = String(se?.title || ""), m = t.match(/\b(\d{1,2})\b/);
+    if (!m && /special|extra|bonus|trailer/i.test(t)) return;
+    idx++;
+    const sn = m && +m[1] > 0 ? +m[1] : idx;
+    if (sn in counts) return;   // två säsonger med samma nummer: lita bara på den första
+    const list = Array.isArray(se?.episodes) ? se.episodes : [];
+    counts[sn] = list.length;
+    list.forEach((ep, j) => {
+      for (const o of ep?.streamingOptions?.[COUNTRY] || []){
+        const u = usable(o) && safeUrl(o.videoLink || o.link);
+        if (u) (links[o.service.id] ||= {})[sn + "|" + (j + 1)] ||= u;
+      }
+    });
+  });
+  // Seriens egen länk sparas också, så att reserven ("öppna serien") inte kostar ett anrop till.
+  const dl = store.get("deeplinks", {});
+  for (const o of show.streamingOptions?.[COUNTRY] || []){
+    const u = usable(o) && safeUrl(o.videoLink || o.link);
+    if (u && !dl[o.service.id + "|" + tmdbId]) dl[o.service.id + "|" + tmdbId] = u;
+  }
+  store.set("deeplinks", dl);
+  const langs = svLangFromShow(show);
+  if (Object.keys(langs).length) bigCache.set("svl|" + tmdbId, { t:Date.now(), langs });
+  showUsage();
+  const out = { t:Date.now(), links, counts };
+  bigCache.set("epl|" + tmdbId, out);
+  return out;
+}
+// Länken till avsnitt n = [säsong, avsnitt] hos tjänsten, eller "" om den saknas eller inte går att lita på.
+// Finns TMDB:s säsongslista (📋 Avsnitt) måste antalet sända avsnitt stämma, annars kan ordningen vara förskjuten.
+async function episodeLink(svc, tmdbId, n){
+  const e = await episodeLinks(tmdbId), u = e.links?.[svc]?.[n[0] + "|" + n[1]];
+  if (!u) return "";
+  const c = await bigCache.get("seasons|" + tmdbId);
+  const se = c?.seasons?.find(x => x.n === n[0]);
+  if (se){
+    const a = Array.isArray(c.aired) ? c.aired : null;
+    const expect = !a ? null : n[0] < a[0] ? se.c : n[0] === a[0] ? Math.min(se.c, a[1]) : 0;
+    if (expect != null && e.counts?.[n[0]] !== expect) return "";
+  }
+  return u;
+}
+
 document.addEventListener("click", async e => {
   const a = e.target.closest("a.tv"); if (!a) return;
   e.preventDefault();
   const svc = a.dataset.svc;
-  let url = a.dataset.url;
+  let url = a.dataset.url, episode = false;
   try{
+    // Serie med avbockade avsnitt: försök starta just nästa avsnitt, annars serien som vanligt.
+    const n = !a.dataset.trailer && /^tv\/\d+$/.test(a.dataset.tmdb || "") && epNext(a.dataset.tmdb);
+    if (n && cfg.saKey){
+      toast(`Letar upp ${epLabel(n)}…`);
+      const u = safeUrl(await episodeLink(svc, a.dataset.tmdb, n).catch(() => ""));
+      if (u){ url = u; episode = true; }
+      else toast(`Hittade ingen direktlänk till ${epLabel(n)} – öppnar serien`);
+    }
     if (!url && cfg.saKey && a.dataset.tmdb){
-      toast("Hämtar länk…");
+      if (!n) toast("Hämtar länk…");
       url = safeUrl(await lookupDirectLink(svc, a.dataset.tmdb).catch(()=>null));
       if (!url) toast(`Hittade ingen direktlänk – öppnar ${svcLabel(svc)} i stället`);
     }
-    url = url ? tvLink(svc, url) : APP_HOME[svc];
+    url = url ? tvLink(svc, url, episode) : APP_HOME[svc];
     if (!url) return toast("Ingen länk att skicka för den här tjänsten.");
     toast("Skickar till TV:n…");
     await tvCall("launch", url);
-    toast("Öppnas på TV:n 📺");
+    toast(episode ? `${epLabel(n)} startar på TV:n 📺` : "Öppnas på TV:n 📺");
     const it = !a.dataset.trailer && tvItems[a.dataset.tmdb];
     if (it) store.set("lastPlayed", { id:a.dataset.tmdb, item:snapshot(it), t:Date.now(), n:0 });
   }catch(err){ toast(err.message); }
@@ -3459,6 +3524,7 @@ async function openEpisodes(it, season){
     const n = epNext(tid);
     const head = `<h2>📋 ${esc(title)}</h2>
       ${n ? `<div class="m onext">▶ Fortsätt med ${epLabel(n)}</div>` : ""}
+      ${n && tvItems[tid] ? `<div class="actions" style="margin-top:6px">${tvButtons(tvItems[tid])}</div>` : ""}
       <div class="wrapchips">${seasons.map(x => `<button type="button" data-es="${x.n}" class="${x.n === cur ? "on" : ""}" aria-pressed="${x.n === cur}">Säsong ${x.n}</button>`).join("")}</div>`;
     let list;
     try{ list = await load(cur); }
@@ -3477,7 +3543,7 @@ async function openEpisodes(it, season){
           <span class="m">${esc(when)}${e.runtime ? " · " + (+e.runtime) + " min" : ""}${isNext ? ` · <span class="onext">▶ Nästa</span>` : ""}</span></span></div>
           ${out ? `<button type="button" class="ochk${on ? " on" : ""}" data-ee="${en}" aria-pressed="${on}" aria-label="${on ? "Sett" : "Markera som sett"}: avsnitt ${en}">✓</button>`
                 : `<span class="m epnone">Inte ute</span>`}</div>`; }).join("") || `<div class="msg">Inga avsnitt i säsongen än.</div>`}</div>
-      <p class="tip">Tryck ✓ för det du sett. Nästa avsnitt visas i detaljvyn och på TV-knappen.</p>
+      <p class="tip">Tryck ✓ för det du sett. Nästa avsnitt visas i detaljvyn, och TV-knappen startar det direkt när tjänsten har en länk till avsnittet.</p>
       <div class="actions"><a href="#" id="closeEps">Stäng</a></div>`;
     wire();
     if (focus) body.querySelector(focus)?.focus({ preventScroll:true });
@@ -3991,7 +4057,7 @@ document.addEventListener("visibilitychange", () => {
 if (store.get("pruneDay", "") !== dayKey()){
   store.set("pruneDay", dayKey());
   // Nyhetsflöden (feed4|…) för gamla inställningar tas bort efter en vecka.
-  setTimeout(() => bigCache.prune(["prov|", "recs|", "hh|", "len|", "feed4|", "svl|", "seasons|"],
+  setTimeout(() => bigCache.prune(["prov|", "recs|", "hh|", "len|", "feed4|", "svl|", "seasons|", "epl|"],
     (k, v) => !(v && Date.now() - v.t < (/^(len|svl)\|/.test(k) ? 30 : k.startsWith("feed") ? 7 : 2)*864e5)), 5000);
 }
 // Markeringar som synkades in innan cleanItem fanns rensas en gång.

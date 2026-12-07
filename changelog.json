@@ -1,6 +1,16 @@
 [
   {
     "date": "2026-12-07",
+    "title": "▶ Rätt avsnitt på TV:n",
+    "changes": [
+      "Har du bockat av avsnitt i 📋 Avsnitt startar ”📺 Fortsätt S2 E4 på TV” nu just det avsnittet, inte bara serien.",
+      "TV-knappen finns också direkt i 📋 Avsnitt, så att du kan bocka av och starta nästa avsnitt på samma ställe.",
+      "Om tjänsten inte har en länk till avsnittet, eller om avsnitten inte går att para ihop säkert, öppnas serien som tidigare.",
+      "Kräver en nyckel till Streaming Availability under ⚙︎. Varje serie slås upp högst en gång per dygn, och bara när du trycker."
+    ]
+  },
+  {
+    "date": "2026-12-07",
     "title": "📋 Rättare ”fortsätt med” i avsnitten",
     "changes": [
       "”Fortsätt med S3 E5” visas bara när avsnittet faktiskt har sänts. Har du sett allt som finns ute står det inget förrän nästa avsnitt kommer.",

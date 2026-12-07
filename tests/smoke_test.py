@@ -150,6 +150,15 @@ def sa(route):
                          {"showId":"s2","service":{"id":"netflix"}}],
               "shows":{"s1":sa_show(600),"s2":sa_show(601)},"hasMore":False}
     elif "/changes" in u: body={"changes":[],"shows":{},"hasMore":False}
+    elif re.search(r"/shows/tv(/|%2F)99[02]", u):   # ▶ rätt avsnitt: länkar per avsnitt (säsonger/avsnitt saknar nummer)
+        sid = "990" if "990" in u else "992"
+        opt = lambda link: {"se":[{"service":{"id":"netflix"},"type":"subscription","link":link,"videoLink":link},
+                                  {"service":{"id":"netflix"},"type":"rent","link":"https://fel.example/hyra"}]}
+        eps_ = lambda s, n: [{"itemType":"episode","title":f"Ep {k}","streamingOptions":opt(f"https://www.netflix.com/watch/{sid}{s}{k}")} for k in range(1, n+1)]
+        body={"itemType":"show","showType":"series","streamingOptions":{"se":[{"service":{"id":"netflix"},"type":"subscription","link":f"https://www.netflix.com/title/{sid}"}]},
+              "seasons":[{"itemType":"season","title":"Specials","episodes":eps_(0, 4)},
+                         {"itemType":"season","title":"Season 1","episodes":eps_(1, 3 if sid == "990" else 2)},
+                         {"itemType":"season","title":"Säsong 2","episodes":eps_(2, 1)}]}
     else: body={}
     route.fulfill(status=200, body=json.dumps(body), content_type="application/json", headers={"access-control-allow-origin":"*"})
 
@@ -815,6 +824,36 @@ with sync_playwright() if False else __import__("playwright.sync_api", fromlist=
     tv.evaluate("delete eps['tv/991']; closeSheets()")
     check(tvl == "📺 Fortsätt S1 E2 på TV", f"avsnitt: TV-knappen visar nästa avsnitt ({tvl})")
 
+    # ▶ Rätt avsnitt på TV:n: TV-knappen startar nästa avsnitt via Streaming Availabilitys länkar per avsnitt.
+    tv.evaluate("""() => { closeSheets(); eps['tv/992'] = { t:1, s:{ '1':[1] }, n:[1, 2] };
+        openDetail('x', { show:{ showType:'series', tmdbId:'tv/992', title:'Avsnitt på TV', imageSet:{} },
+        added:{ netflix:0 }, links:{}, approx:{ netflix:true } }); }""")
+    tv.click("#detailBody a.tv:not(.trailer)"); tv.wait_for_timeout(500)
+    e1 = [tv.evaluate("window.__launched"), tv.evaluate("JSON.parse(localStorage.deeplinks)['netflix|tv/992']")]
+    tv.evaluate("() => { eps['tv/992'].n = [2, 1]; }")
+    tv.click("#detailBody a.tv:not(.trailer)"); tv.wait_for_timeout(400)
+    e1.append(tv.evaluate("window.__launched"))
+    check(e1 == ["https://www.netflix.com/watch/99212?source=30", "https://www.netflix.com/title/992", "https://www.netflix.com/watch/99221?source=30"],
+          f"avsnitt på TV: rätt avsnitt startas, Specials räknas inte som säsong 1 ({e1})")
+    # Stämmer inte antalet avsnitt mot TMDB öppnas serien i stället, utan ett extra anrop.
+    n_sa = len([u for u in calls if re.search(r"/shows/tv(/|%2F)992", u)])
+    e2 = tv.evaluate("""async () => { await bigCache.set('seasons|tv/992', { t:Date.now(), seasons:[{ n:1, c:3, name:'' }, { n:2, c:1, name:'' }], aired:[2, 1] });
+        eps['tv/992'].n = [1, 2]; window.__launched = ''; document.querySelector('#detailBody a.tv:not(.trailer)').click();
+        await new Promise(r => setTimeout(r, 400)); return window.__launched; }""")
+    n_sa2 = len([u for u in calls if re.search(r"/shows/tv(/|%2F)992", u)])
+    check(e2 == "https://www.netflix.com/title/992?source=30" and n_sa == n_sa2 == 1,
+          f"avsnitt på TV: osäker ordning ger serien, och bara ett anrop per serie ({e2}, {n_sa}, {n_sa2})")
+    # I 📋 Avsnitt finns TV-knappen för nästa avsnitt, och den startar avsnittet när antalet stämmer med TMDB.
+    tv.evaluate("""() => { closeSheets(); delete eps['tv/992']; eps['tv/990'] = { t:1, s:{ '1':[1] }, n:[1, 2] };
+        openDetail('x', { show:{ showType:'series', tmdbId:'tv/990', title:'Avsnittsserie', imageSet:{} },
+        added:{ netflix:0 }, links:{}, approx:{ netflix:true } }); openEpisodes(tvItems['tv/990']); }""")
+    tv.wait_for_selector("#epBody a.tv", timeout=4000)
+    e3 = [tv.locator("#epBody a.tv").first.inner_text()]
+    tv.click("#epBody a.tv"); tv.wait_for_timeout(500)
+    e3.append(tv.evaluate("window.__launched"))
+    tv.evaluate("() => { delete eps['tv/990']; closeSheets(); }")
+    check(e3 == ["📺 Fortsätt S1 E2 på TV", "https://www.netflix.com/watch/99012?source=30"], f"avsnitt på TV: knappen i Avsnitt startar nästa avsnitt ({e3})")
+
     # 📤 Dela till Nytt att se: tolkning av det som delas.
     ps = tv.evaluate("""() => [
         parseShared({ text:"Watch “Slow Horses” on Netflix https://www.netflix.com/title/81219087" }).query,
@@ -1024,7 +1063,7 @@ check('getString("pin", null)' in tv_kt and 'putString("pin|$host"' not in tv_kt
 
 # Veckokontroll 7/12: säsongslistor rensas som andra cacheposter, och översikten litar bara på uppslag som finns kvar.
 SRC = (ROOT / "index.html").read_text()
-check('"seasons|"]' in SRC and "c.t < 2*864e5 ? c.names" in SRC, "cache: säsongslistor rensas och Allt på … använder högst två dygn gamla uppslag")
+check('"seasons|", "epl|"]' in SRC and "c.t < 2*864e5 ? c.names" in SRC, "cache: säsongslistor och avsnittslänkar rensas och Allt på … använder högst två dygn gamla uppslag")
 
 # Hemskärmsikoner: PNG i 192 och 512 px, en maskable och en apple-touch-icon.
 man = json.loads((ROOT / "manifest.json").read_text())
