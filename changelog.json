@@ -1,6 +1,15 @@
 [
   {
     "date": "2026-12-12",
+    "title": "🏆 Sport och snyggare Tips",
+    "changes": [
+      "Nytt tema: 🏆 Sport, med fotboll, hockey, boxning, basket, OS och sportdokumentärer. Det ersätter temat Fotboll.",
+      "Teman, genrer och sortering ligger nu på var sin rad som du sveper i sidled, så Tips tar mycket mindre plats.",
+      "Det valda temat eller den valda genren syns alltid, även om den ligger långt bort i raden."
+    ]
+  },
+  {
+    "date": "2026-12-12",
     "title": "🎄 Teman i Tips: jul, Halloween och fler",
     "changes": [
       "Under Upptäck → Tips finns nu en rad med teman: Jul, Nyår, Vinter och snö, Alla hjärtans dag, Påsk, Sommar, Halloween, Halloween för barn, Fotboll, Rymden, Roadtrip och Bröllop.",

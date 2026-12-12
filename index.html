@@ -150,6 +150,11 @@
   .oall{color:#3fb950;font-weight:600}
   .epnone{flex:none;width:44px;text-align:center;font-size:11px}
   .wrapchips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+  .scrollrow{position:relative;display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;margin:8px -14px 0 0;padding-right:28px;align-items:center;
+    -webkit-mask-image:linear-gradient(to right,#000 calc(100% - 32px),transparent);mask-image:linear-gradient(to right,#000 calc(100% - 32px),transparent)}
+  .scrollrow::-webkit-scrollbar{display:none}
+  .scrollrow button{white-space:nowrap;flex:none}
+  .scrollrow .rowlabel{flex:none;font-size:12px;color:var(--mut);min-width:44px}
   .overlay h3,#alerts h3,#forYou h3{text-transform:none}
   .rank{position:absolute;left:6px;top:6px;background:var(--acc);color:#111;font-weight:800;border-radius:8px;padding:1px 8px;font-size:14px}
   .alert{display:flex;align-items:center;gap:10px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:8px;margin-bottom:8px;cursor:pointer}
@@ -265,9 +270,9 @@
         <button data-ttype="movie">Filmer</button>
         <button data-ttype="tv">Serier</button>
       </div>
-      <div class="wrapchips" id="tipsThemes" role="group" aria-label="Tema"></div>
-      <div class="wrapchips" id="tipsGenres"></div>
-      <div class="wrapchips" id="tipsSort">
+      <div class="scrollrow" id="tipsThemes" role="group" aria-label="Tema"></div>
+      <div class="scrollrow" id="tipsGenres" role="group" aria-label="Genre"></div>
+      <div class="scrollrow" id="tipsSort" style="margin-bottom:8px">
         <button data-tsort="pop">Populärt</button>
         <button data-tsort="top">Högst betyg</button>
         <button data-tsort="new">Nyast</button>
@@ -1835,7 +1840,7 @@ const THEMES = [
   { key:"sommar",    label:"☀️ Sommar",           kw:["summer","summer vacation"],    from:"06-01", to:"08-20" },
   { key:"halloween", label:"🎃 Halloween",        kw:["halloween"],                   from:"10-01", to:"10-31" },
   { key:"halloweenbarn", label:"🎃 Halloween för barn", kw:["halloween"], genres:{ movie:"10751|16", tv:"10762|16" }, from:"10-01", to:"10-31" },
-  { key:"fotboll",   label:"⚽ Fotboll",          kw:["soccer","football (soccer)"] },
+  { key:"sport",     label:"🏆 Sport",            kw:["sports","soccer","ice hockey","boxing","basketball","olympic games","sports documentary"] },
   { key:"rymden",    label:"🚀 Rymden",           kw:["outer space","space travel"] },
   { key:"roadtrip",  label:"🚗 Roadtrip",         kw:["road trip"] },
   { key:"brollop",   label:"💍 Bröllop",          kw:["wedding"] },
@@ -1863,7 +1868,7 @@ async function themeKeywords(t){
   return ids.join("|");
 }
 function drawThemeChips(){
-  $("tipsThemes").innerHTML = orderedThemes().map(t =>
+  $("tipsThemes").innerHTML = `<span class="rowlabel" aria-hidden="true">Tema</span>` + orderedThemes().map(t =>
     `<button data-theme="${t.key}" class="${t.key===tips.theme?"on":""}" aria-pressed="${t.key===tips.theme}">${esc(t.label)}</button>`).join("");
   $("tipsThemes").querySelectorAll("[data-theme]").forEach(b => b.onclick = () => {
     tips.theme = tips.theme === b.dataset.theme ? null : b.dataset.theme;
@@ -1874,6 +1879,16 @@ function drawThemeChips(){
 function drawTipsSelection(){
   document.querySelectorAll("#tipsThemes [data-theme]").forEach(x => { const on = x.dataset.theme === tips.theme; x.classList.toggle("on", on); x.setAttribute("aria-pressed", on); });
   document.querySelectorAll("#tipsGenres [data-genre]").forEach(x => x.classList.toggle("on", +x.dataset.genre === tips.genre));
+  scrollChipsToSelected();
+}
+// Den valda knappen ska synas även när raden är längre än skärmen.
+function scrollChipsToSelected(){
+  ["tipsThemes", "tipsGenres"].forEach(id => {
+    const row = $(id), b = row && row.querySelector("button.on");
+    if (!b) return;
+    const l = b.offsetLeft, r = l + b.offsetWidth;
+    if (l < row.scrollLeft || r > row.scrollLeft + row.clientWidth - 28) row.scrollLeft = Math.max(0, l - 52);
+  });
 }
 
 // Film/serie följer valet högst upp; vid "Alla" väljs film eller serie här.
@@ -1897,12 +1912,13 @@ async function drawTipsChips(){
   try{
     const list = await genres(tipsType());
     if (tips.genre && !list.some(g => g.id === tips.genre)) tips.genre = null;
-    $("tipsGenres").innerHTML = list.map(g => `<button data-genre="${g.id}" class="${g.id===tips.genre?"on":""}">${esc(g.name.charAt(0).toUpperCase()+g.name.slice(1))}</button>`).join("");
+    $("tipsGenres").innerHTML = `<span class="rowlabel" aria-hidden="true">Genre</span>` + list.map(g => `<button data-genre="${g.id}" class="${g.id===tips.genre?"on":""}">${esc(g.name.charAt(0).toUpperCase()+g.name.slice(1))}</button>`).join("");
     $("tipsGenres").querySelectorAll("[data-genre]").forEach(b => b.onclick = () => {
       tips.genre = tips.genre === +b.dataset.genre ? null : +b.dataset.genre;
       if (tips.genre) tips.theme = null;
       store.set("tips", tips); drawTipsSelection(); loadTips();
     });
+    scrollChipsToSelected();
   }catch(e){ $("tipsStatus").textContent = e.message; }
 }
 async function loadTips(more=false){
