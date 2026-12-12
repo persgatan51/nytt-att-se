@@ -265,6 +265,7 @@
         <button data-ttype="movie">Filmer</button>
         <button data-ttype="tv">Serier</button>
       </div>
+      <div class="wrapchips" id="tipsThemes" role="group" aria-label="Tema"></div>
       <div class="wrapchips" id="tipsGenres"></div>
       <div class="wrapchips" id="tipsSort">
         <button data-tsort="pop">Populärt</button>
@@ -272,7 +273,7 @@
         <button data-tsort="new">Nyast</button>
         <button data-tsort="random">🎲 Överraska mig</button>
       </div>
-      <div id="tipsStatus" class="msg">Välj en genre.</div>
+      <div id="tipsStatus" class="msg">Välj ett tema eller en genre.</div>
       <div id="tipsResults" class="grid"></div>
       <button id="tipsMore" class="more" style="display:none">Visa fler</button>
       <p class="tip" id="tipsNote" style="text-align:center"></p>
@@ -1823,39 +1824,101 @@ async function genres(type){
   if (!genreCache[type]) genreCache[type] = (await tmdbGet(`/genre/${type}/list`, { language:"sv-SE" })).genres || [];
   return genreCache[type];
 }
+// ---------- Teman (TMDB-nyckelord, t.ex. jul och Halloween) ----------
+// from/to är "MM-DD": då lyfts temat fram först och väljs automatiskt om inget annat är valt.
+const THEMES = [
+  { key:"jul",       label:"🎄 Jul",              kw:["christmas","santa claus"],     from:"11-15", to:"12-26" },
+  { key:"nyar",      label:"🎆 Nyår",             kw:["new year's eve"],              from:"12-27", to:"01-02" },
+  { key:"vinter",    label:"❄️ Vinter och snö",    kw:["snow","winter","skiing"],      from:"01-03", to:"02-28" },
+  { key:"hjartan",   label:"💘 Alla hjärtans dag", kw:["valentine's day"],             from:"02-01", to:"02-14" },
+  { key:"pask",      label:"🐣 Påsk",             kw:["easter"],                      from:"03-20", to:"04-25" },
+  { key:"sommar",    label:"☀️ Sommar",           kw:["summer","summer vacation"],    from:"06-01", to:"08-20" },
+  { key:"halloween", label:"🎃 Halloween",        kw:["halloween"],                   from:"10-01", to:"10-31" },
+  { key:"halloweenbarn", label:"🎃 Halloween för barn", kw:["halloween"], genres:{ movie:"10751|16", tv:"10762|16" }, from:"10-01", to:"10-31" },
+  { key:"fotboll",   label:"⚽ Fotboll",          kw:["soccer","football (soccer)"] },
+  { key:"rymden",    label:"🚀 Rymden",           kw:["outer space","space travel"] },
+  { key:"roadtrip",  label:"🚗 Roadtrip",         kw:["road trip"] },
+  { key:"brollop",   label:"💍 Bröllop",          kw:["wedding"] },
+];
+function themeInSeason(t, d = new Date()){
+  if (!t.from) return false;
+  const md = String(d.getMonth()+1).padStart(2,"0") + "-" + String(d.getDate()).padStart(2,"0");
+  return t.from <= t.to ? md >= t.from && md <= t.to : md >= t.from || md <= t.to;
+}
+function orderedThemes(d = new Date()){
+  return [...THEMES.filter(t => themeInSeason(t, d)), ...THEMES.filter(t => !themeInSeason(t, d))];
+}
+// Nyckelordens id slås upp hos TMDB en gång och sparas.
+const kwIds = store.get("kwIds", {});
+async function keywordId(name){
+  if (name in kwIds) return kwIds[name];
+  const r = await tmdbGet("/search/keyword", { query:name });
+  const hit = (r.results || []).find(k => (k.name||"").toLowerCase() === name) || null;
+  kwIds[name] = hit ? hit.id : null; store.set("kwIds", kwIds);
+  return kwIds[name];
+}
+async function themeKeywords(t){
+  const ids = (await Promise.all(t.kw.map(keywordId))).filter(Boolean);
+  if (!ids.length) throw new Error("Hittade inget nyckelord för temat hos TMDB.");
+  return ids.join("|");
+}
+function drawThemeChips(){
+  $("tipsThemes").innerHTML = orderedThemes().map(t =>
+    `<button data-theme="${t.key}" class="${t.key===tips.theme?"on":""}" aria-pressed="${t.key===tips.theme}">${esc(t.label)}</button>`).join("");
+  $("tipsThemes").querySelectorAll("[data-theme]").forEach(b => b.onclick = () => {
+    tips.theme = tips.theme === b.dataset.theme ? null : b.dataset.theme;
+    if (tips.theme) tips.genre = null;
+    store.set("tips", tips); drawTipsSelection(); loadTips();
+  });
+}
+function drawTipsSelection(){
+  document.querySelectorAll("#tipsThemes [data-theme]").forEach(x => { const on = x.dataset.theme === tips.theme; x.classList.toggle("on", on); x.setAttribute("aria-pressed", on); });
+  document.querySelectorAll("#tipsGenres [data-genre]").forEach(x => x.classList.toggle("on", +x.dataset.genre === tips.genre));
+}
+
 // Film/serie följer valet högst upp; vid "Alla" väljs film eller serie här.
 const tipsType = () => state.type === "movie" ? "movie" : state.type === "series" ? "tv" : tips.type;
 async function openTips(){
   if (!cfg.tmdbKey){ $("tipsStatus").textContent = "Tips kräver en TMDB-nyckel under ⚙︎."; return; }
+  if (!tips.genre && !tips.theme){
+    const season = orderedThemes()[0];
+    if (season && themeInSeason(season)) tips.theme = season.key;
+  }
   await drawTipsChips();
-  if (tips.genre) loadTips();
+  if (tips.genre || tips.theme) loadTips();
 }
 function closeTips(){ $("tipsView").classList.remove("open"); }
 async function drawTipsChips(){
   $("tipsType").style.display = state.type === "all" ? "" : "none";
   document.querySelectorAll("#tipsType [data-ttype]").forEach(b => b.classList.toggle("on", b.dataset.ttype === tipsType()));
   document.querySelectorAll("#tipsSort [data-tsort]").forEach(b => b.classList.toggle("on", b.dataset.tsort === tips.sort));
+  if (tips.theme && !THEMES.some(t => t.key === tips.theme)) tips.theme = null;
+  drawThemeChips();
   try{
     const list = await genres(tipsType());
     if (tips.genre && !list.some(g => g.id === tips.genre)) tips.genre = null;
     $("tipsGenres").innerHTML = list.map(g => `<button data-genre="${g.id}" class="${g.id===tips.genre?"on":""}">${esc(g.name.charAt(0).toUpperCase()+g.name.slice(1))}</button>`).join("");
     $("tipsGenres").querySelectorAll("[data-genre]").forEach(b => b.onclick = () => {
-      tips.genre = +b.dataset.genre; store.set("tips", tips);
-      $("tipsGenres").querySelectorAll("[data-genre]").forEach(x => x.classList.toggle("on", x === b));
-      loadTips();
+      tips.genre = tips.genre === +b.dataset.genre ? null : +b.dataset.genre;
+      if (tips.genre) tips.theme = null;
+      store.set("tips", tips); drawTipsSelection(); loadTips();
     });
   }catch(e){ $("tipsStatus").textContent = e.message; }
 }
 async function loadTips(more=false){
   const seq = ++tipsSeq, st = $("tipsStatus"), out = $("tipsResults");
-  if (!tips.genre){ st.textContent = "Välj en genre."; st.style.display = ""; out.innerHTML = ""; $("tipsMore").style.display = "none"; return; }
+  if (!tips.genre && !tips.theme){ st.textContent = "Välj ett tema eller en genre."; st.style.display = ""; out.innerHTML = ""; $("tipsMore").style.display = "none"; return; }
   if (!more){ tipsPage = 1; tipsItems = []; out.innerHTML = ""; }
   st.textContent = "Letar tips…"; st.style.display = ""; $("tipsMore").style.display = "none";
   try{
     const type = tipsType(), ids = await myProviderIds(type, disc.svc);
     if (!ids.length){ st.textContent = "Hittade inga av dina tjänster hos TMDB."; return; }
     const df = type === "movie" ? "primary_release_date" : "first_air_date";
-    const minVotes = type === "movie" ? 300 : 150;
+    const theme = tips.theme && THEMES.find(t => t.key === tips.theme);
+    const minVotes = theme ? (type === "movie" ? 50 : 20) : type === "movie" ? 300 : 150;
+    const pick = theme ? { with_keywords: await themeKeywords(theme), ...(theme.genres ? { with_genres: theme.genres[type] } : {}) }
+                       : { with_genres: tips.genre };
+    if (seq !== tipsSeq) return;
     const sorts = {
       pop:    { sort_by:"popularity.desc", "vote_count.gte":20 },
       top:    { sort_by:"vote_average.desc", "vote_count.gte":minVotes },
@@ -1864,7 +1927,7 @@ async function loadTips(more=false){
     };
     const params = { watch_region:"SE", language:"sv-SE", include_adult:"false",
       with_watch_providers:ids.join("|"), with_watch_monetization_types:"flatrate|free|ads",
-      with_genres:tips.genre, ...sorts[tips.sort],
+      ...pick, ...sorts[tips.sort],
       ...(cfg.langOn && cfg.langs.length ? { with_original_language: allowedLangCodes().join("|") } : {}) };
     let page = tipsPage;
     if (tips.sort === "random"){   // slumpa en sida bland de bästa, och blanda ordningen

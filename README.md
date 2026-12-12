@@ -13,7 +13,7 @@ Appen har fyra flikar längst ner: **Nytt**, **Upptäck** (topplistor, kommande,
 - **📋 Avsnitt** (detaljvyn för en serie): bocka av avsnitt per säsong. Nästa avsnitt visas i detaljvyn och på TV-knappen ("Fortsätt S2 E4 på TV"), och synkas mellan enheter via GitHub. Med en nyckel till Streaming Availability startar TV-knappen just det avsnittet (länkar per avsnitt, ett anrop per serie och dygn). Annars öppnas serien.
 - **⭐ Vill se / ✓ Sett / 🗑 Ta bort** på varje titel (långt tryck ger snabbval).
 - **Liknande titlar** i detaljvyn och **✨ För dig** på startsidan, utifrån det du markerat.
-- **💡 Tips** efter genre, **🏆 Topplistor** per tjänst och **⏳ Försvinner snart**.
+- **💡 Tips** efter genre eller tema (🎄 Jul, 🎃 Halloween m.fl., årstidens tema först), **🏆 Topplistor** per tjänst och **⏳ Försvinner snart**.
 - **🎬 Filmquiz:** gissa fem titlar från dina tjänster om dagen utifrån en suddig affisch. Ledtrådar gör den skarpare men kostar poäng, och dagliga rundor bygger en svit.
 - **🔔 Bevakning:** säger till när något på Vill se dyker upp på dina tjänster, när en serie du sett får en ny säsong och när något på Vill se försvinner och när det kommit något nytt med en person du följer. I Android-appen kommer det som notis.
 - **💳 Gratis eller betala:** detaljvyn visar om titeln ingår i dina abonnemang, är gratis eller måste hyras/köpas (med pris när det finns).

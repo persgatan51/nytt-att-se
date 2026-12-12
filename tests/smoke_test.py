@@ -1,7 +1,7 @@
 """Röktest av index.html med påhittad data (inga riktiga API-anrop).
 Kör: python3 tests/smoke_test.py [sökväg till chrome]
 Kräver: pip install playwright (använder installerad Chrome/Chromium)."""
-import json, re, sys, pathlib, shutil, time
+import json, re, sys, pathlib, shutil, time, urllib.parse
 import http.server, threading, functools
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 class _Quiet(http.server.SimpleHTTPRequestHandler):
@@ -30,6 +30,7 @@ gist = {"content": None}
 HH_CODE = "abcdef0123456789abcdef0123456789"
 HH_BAD = "0123456789abcdef0123456789abcdef"   # en hushållslista som inte går att läsa
 calls = []
+tmdb_urls = []
 
 def credit(i, kind, date, role, **kw):   # som TMDB: film har title/release_date, serie name/first_air_date
     d = mk(i); d.pop("name" if kind == "movie" else "title"); d.pop("first_air_date" if kind == "movie" else "release_date")
@@ -39,7 +40,7 @@ def credit(i, kind, date, role, **kw):   # som TMDB: film har title/release_date
 def tmdb(route):
     u = route.request.url
     if "image.tmdb.org" in u: return route.fulfill(status=200, body=b"", content_type="image/jpeg")
-    path = re.sub(r"\?.*","",u.split("/3",1)[1]); calls.append(path)
+    path = re.sub(r"\?.*","",u.split("/3",1)[1]); calls.append(path); tmdb_urls.append(u)
     if path.startswith("/watch/providers/"): body={"results":[{"provider_id":8,"provider_name":"Netflix"},{"provider_id":76,"provider_name":"Viaplay"}]}
     elif re.match(r"^/person/(56|57)$", path):   # många roller: tjänsterna ska slås upp lite i taget
         body={"name":"Många Roller","combined_credits":{"cast":[credit(i, "movie", f"20{24 - (i - 3000)//12:02d}-01-{1 + (i - 3000)%12:02d}", "Roll")
@@ -81,6 +82,9 @@ def tmdb(route):
         body={"id":5551,"name":"Harry Potter-samlingen","parts":[dict(mk(1201), original_title="Harry Potter and the Philosopher's Stone", release_date="2001-11-16")]}
     elif path == "/search/collection":
         body={"results":[{"id":7777,"name":"Alien-samlingen","poster_path":"/a.jpg"}]}
+    elif path == "/search/keyword":
+        q = urllib.parse.parse_qs(urllib.parse.urlparse(u).query).get("query", [""])[0]
+        body={"results":[{"id":9000+len(q),"name":q}, {"id":1,"name":q+" party"}]}
     elif path.startswith("/search/"): body={"results":[dict(mk(i), media_type="movie") for i in range(300,306)]}
     elif path.startswith("/genre/"): body={"genres":[{"id":28,"name":"action"},{"id":35,"name":"komedi"}]}
     elif path.startswith("/discover/") and ("first_air_date.gte" in u or "primary_release_date.gte" in u):
@@ -223,6 +227,17 @@ with sync_playwright() if False else __import__("playwright.sync_api", fromlist=
     pg.click("#fClose")
     pg.click("[data-tab='disc']"); pg.click("#discTabs [data-disc='tips']"); pg.wait_for_timeout(400); pg.click("[data-genre='35']"); pg.wait_for_timeout(800)
     check(pg.locator("#tipsResults .item").count() > 0, "tips efter genre")
+    check(pg.locator("#tipsThemes [data-theme]").count() >= 10, "temaraden visas i tips")
+    check(pg.evaluate("orderedThemes(new Date(2026,11,10))[0].key") == "jul" and pg.evaluate("orderedThemes(new Date(2026,9,10))[0].key") == "halloween"
+          and pg.evaluate("themeInSeason(THEMES.find(t=>t.key==='nyar'), new Date(2027,0,1))"), "rätt tema lyfts fram efter säsong")
+    n0 = len(tmdb_urls)
+    pg.click("[data-theme='halloween']"); pg.wait_for_timeout(800)
+    check(any("/discover/" in x and "with_keywords=9009" in x for x in tmdb_urls[n0:]), "tema-sökningen skickar nyckelordet")
+    check(pg.locator("#tipsResults .item").count() > 0 and pg.locator("[data-theme='halloween'].on").count() == 1
+          and pg.locator("#tipsGenres .on").count() == 0, "tips efter tema (Halloween)")
+    check(pg.evaluate("tips.theme") == "halloween" and pg.evaluate("kwIds.halloween") == 9009, "temat använder TMDB-nyckelordet")
+    pg.click("[data-genre='35']"); pg.wait_for_timeout(800)
+    check(pg.evaluate("tips.theme") is None and pg.locator("#tipsThemes .on").count() == 0, "genre avmarkerar temat")
     pg.locator("#tipsResults .item").first.click(); pg.wait_for_timeout(1000)
     check(pg.locator("#similar .item").count() > 0, "liknande titlar i detaljvyn")
     check("IMDb 7.9" in pg.locator("#ratings").inner_text(), "betyg: " + pg.locator("#ratings").inner_text())
