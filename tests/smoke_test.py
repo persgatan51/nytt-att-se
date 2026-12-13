@@ -74,12 +74,17 @@ def tmdb(route):
               dict(mk(1001), title="Agent 007 med rätt att döda", original_title="Dr. No", release_date="1962-10-05"),
               dict(mk(1002), title="Agent 007 ser rött", original_title="From Russia with Love", release_date="1963-10-10"),
               dict(mk(1004), title="Nästa Bond", original_title="Bond 26", release_date=fut)]}
-    elif path == "/collection/1241":   # fel id: samlingen ska sökas upp på namn
-        body={"id":1241,"name":"Något annat","parts":[dict(mk(1101), original_title="Fel film")]}
-    elif path == "/search/collection" and "Harry" in u:
-        body={"results":[{"id":5551,"name":"Harry Potter-samlingen"}]}
+    elif path == "/collection/2344":   # fel id: samlingen ska sökas upp på namn
+        body={"id":2344,"name":"Något annat","parts":[dict(mk(1101), original_title="Fel film")]}
+    elif path == "/search/collection" and "Matrix" in u:
+        body={"results":[{"id":5551,"name":"Matrix-samlingen"}]}
     elif path == "/collection/5551":
-        body={"id":5551,"name":"Harry Potter-samlingen","parts":[dict(mk(1201), original_title="Harry Potter and the Philosopher's Stone", release_date="2001-11-16")]}
+        body={"id":5551,"name":"Matrix-samlingen","parts":[dict(mk(1201), original_title="The Matrix", release_date="1999-03-31")]}
+    elif path == "/movie/1301":   # en sedd film ur en samling som inte finns bland de populära
+        body={"id":1301,"title":"Film 1301","release_date":"2010-01-01","belongs_to_collection":{"id":6661,"name":"Shreks samling"}}
+    elif path == "/search/movie" and "query=Vertigo" in u.replace("%20", "+"):   # topplistor: rätt titel väljs före första träffen
+        body={"results":[dict(mk(1401), title="Vertigo 2", original_title="Vertigo 2", release_date="1960-01-01"),
+                         dict(mk(1402), title="Studie i brott", original_title="Vertigo", release_date="1958-05-09")]}
     elif path == "/search/collection":
         body={"results":[{"id":7777,"name":"Alien-samlingen","poster_path":"/a.jpg"}]}
     elif path == "/search/keyword":
@@ -963,8 +968,8 @@ with sync_playwright() if False else __import__("playwright.sync_api", fromlist=
           f"filmserier: ✓ markerar som sedd, flyttar Nästa och sparar serien ({st})")
     pg.evaluate("closeSheets(); renderLists()"); pg.wait_for_timeout(300)
     check("1 av 3 sedda" in pg.locator("#listGrid").inner_text() and "Dina serier" in pg.locator("#listGrid").inner_text(), "filmserier: översikten visar hur långt du kommit")
-    pg.click("#listGrid [data-order='c:1241']"); pg.wait_for_timeout(1000)
-    hp = pg.evaluate("orderMem['c:1241']?.items.map(it => it.show.tmdbId)")
+    pg.click("#listGrid [data-order='c:2344']"); pg.wait_for_timeout(1000)
+    hp = pg.evaluate("orderMem['c:2344']?.items.map(it => it.show.tmdbId)")
     check(hp == ["movie/1201"], f"filmserier: fel samlings-id söks upp på namn ({hp})")
     pg.evaluate("closeSheets()"); pg.fill("#orderQ", "Alien"); pg.wait_for_timeout(1000)
     check(pg.locator("#orderHits [data-order='c:7777']").count() == 1, "filmserier: sök efter en annan filmserie")
@@ -972,6 +977,20 @@ with sync_playwright() if False else __import__("playwright.sync_api", fromlist=
     first = lambda: pg.locator("#orderBody .olist").first.locator(".otxt b").first.inner_text()
     f1 = first(); pg.click("#orderBody [data-ochr='1']"); pg.wait_for_timeout(200); f2 = first()
     check(f1.startswith("1.") and f1 != f2 and pg.evaluate("orderMem.mcu.items.length") == 58, f"filmserier: Marvel i premiär- och kronologisk ordning ({f1} → {f2})")
+    # Topplistor: placering med delade platser, och den titel som stämmer med namn och år väljs.
+    pg.evaluate("closeSheets(); openOrder('ss100')"); pg.wait_for_timeout(3000)
+    labels = pg.locator("#orderBody .olist").first.locator(".otxt b").all_inner_texts()
+    check(len(labels) == 100 and labels[0].startswith("=1. ") and labels[1].startswith("2. ") and pg.evaluate("orderMem.ss100.items[1].show.tmdbId") == "movie/1402"
+          and "Kommande" not in pg.locator("#orderBody").inner_text(), f"topplistor: Sight and Sound i placeringsordning ({labels[:2]}, {len(labels)} st)")
+    pg.evaluate("closeSheets(); renderLists()"); pg.wait_for_timeout(300)
+    txt = pg.locator("#listGrid").inner_text()
+    check("Topplistor" in txt and "Filmuniversum" in txt and pg.locator("#listGrid [data-order='imdb100']").count() == 1
+          and pg.locator("#listGrid [data-order='sw']").count() == 1, "filmserier: översikten har topplistor och filmuniversum")
+    # Från dina listor: en sedd film ur en annan samling föreslår den samlingen.
+    pg.evaluate("""() => { marks['movie/1301'] = { status:'seen', t:Date.now(), item:{ show:{ showType:'movie', tmdbId:'movie/1301', title:'Film 1301', imageSet:{} } } }; renderLists(); }""")
+    pg.wait_for_timeout(1500)
+    check(pg.locator("#orderFound [data-order='c:6661']").count() == 1 and "Du har sett 1" in pg.locator("#orderFound").inner_text()
+          and pg.locator("#orderFound [data-order='c:645']").count() == 0, "filmserier: föreslår filmserier från det du sett")
     pg.evaluate("closeSheets(); openDetail('tmdb:movie/1003', orderMem['c:645'].items.find(it => it.show.tmdbId === 'movie/1003'))"); pg.wait_for_timeout(800)
     check(pg.locator("#openOrderLink").inner_text() == "📚 James Bond i ordning", "filmserier: detaljvyn länkar till filmserien")
     pg.click("#openOrderLink"); pg.wait_for_timeout(500)
@@ -999,7 +1018,7 @@ with sync_playwright() if False else __import__("playwright.sync_api", fromlist=
     pg.wait_for_timeout(1000)
     now = pg.locator("#orderBody .b.netflix").count()
     a11y = pg.evaluate("""() => [Math.round($('orderBody').querySelector('.ochk').getBoundingClientRect().width),
-        [...document.querySelectorAll('#listGrid .orow .m:last-child')].every(e => e.getAttribute('aria-hidden') === 'true')]""")
+        [...document.querySelectorAll('#listGrid .orow > .m:last-child')].every(e => e.getAttribute('aria-hidden') === 'true')]""")
     pg.evaluate("closeSheets(); cfg.services = window.__svc; state.svc = new Set(cfg.services)")
     check(had > 0 and now == 0, f"filmserier: ändrade tjänster märks direkt ({had} → {now})")
     check(a11y == [44, True], f"filmserier: ✓-knappen är 44 px och › läses inte upp ({a11y})")

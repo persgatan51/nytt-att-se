@@ -1129,6 +1129,10 @@ async function loadExtras(s){
     const recs = (j.recommendations?.results?.length ? j.recommendations.results : j.similar?.results || [])
       .filter(x => x.poster_path).slice(0, 20).map(x => searchItem(x, type));
     const coll = j.belongs_to_collection?.id ? { key:"c:" + (+j.belongs_to_collection.id), name:String(j.belongs_to_collection.name || "") } : null;
+    if (s.tmdbId.startsWith("movie/")){   // till "Från dina listor" under 📚 I ordning
+      bcMem[s.tmdbId] = coll ? { id:+j.belongs_to_collection.id, name:cleanCollName(coll.name) } : { id:0 };
+      bigCache.set("bc|" + s.tmdbId, bcMem[s.tmdbId]);
+    }
     const ex = { sv:j.overview || null, cast, makers, recs, imdb: j.imdb_id || j.external_ids?.imdb_id || null, epMin, coll,
                  trailer: best && (best.type==="Trailer" || best.type==="Teaser") ? "https://www.youtube.com/watch?v="+best.key : null };
     extrasCache[s.tmdbId] = ex;
@@ -1212,8 +1216,10 @@ function openDetail(id,it){
         ? `<a href="#" class="tv trailer" data-svc="youtube" data-trailer="1" data-url="${esc(ex.trailer)}">📺 Trailer på TV</a>` : "") +
       `<a class="trailer" href="${esc(ex.trailer)}" target="_blank" rel="noopener">🎬 Se trailer</a>`;
     // 📚 Del av en filmserie: länk till hela serien i ordning (inte om man redan kommer därifrån).
-    const inMcu = MCU.some(([t, mid]) => mid && s.tmdbId === (t === "t" ? "tv/" : "movie/") + mid);
-    const ord = inMcu ? { key:"mcu", name:"Marvel (MCU)" } : ex.coll;
+    // Universum (Marvel, Star Wars …) går före samlingen; topplistorna länkas inte härifrån.
+    const uni = ORDER_UNIVERSES.find(u => CURATED[u.key].items.some(e => Array.isArray(e) && e[1] && s.tmdbId === (e[0] === "t" ? "tv/" : "movie/") + e[1])
+      || orderMem[u.key]?.items.some(it => it.show.tmdbId === s.tmdbId));
+    const ord = uni ? { key:uni.key, name:uni.name } : ex.coll;
     if (ord && !$("orderView").classList.contains("open")){
       const nm = orderInfo(ord.key)?.name || ord.name.replace(/\s*[-–]?\s*(samling|collection|samlingen)$/i, "") || "Filmserien";
       $("orderSlot").innerHTML = `<a href="#" id="openOrderLink">📚 ${esc(nm)} i ordning</a>`;
@@ -3246,26 +3252,147 @@ const MCU = [
   ["t",0,"Your Friendly Neighborhood Spider-Man",2025],["t",0,"Eyes of Wakanda",2025],["t",0,"Marvel Zombies",2025]];
 // Kronologisk ordning (ungefär som tidslinjen på Disney+), som index i MCU-listan ovan.
 const MCU_CHRONO = [56,4,20,0,2,1,3,5,7,6,8,9,14,10,11,12,26,17,15,13,16,19,18,21,25,27,57,55,23,24,28,29,22,31,33,30,32,38,44,36,34,35,37,39,40,41,42,43,46,48,47,49,50,45,51,52,53,54];
+// Fler handplockade listor: universum som inte finns som en enda TMDB-samling, och topplistor.
+// Poster utan id skrivs "Titel|år" (film) eller "t:Titel|år" (serie) och söks upp på namn och år.
+const SW = [
+  ["m",11,"Star Wars",1977],["m",1891,"The Empire Strikes Back",1980],["m",1892,"Return of the Jedi",1983],
+  ["m",1893,"Star Wars: Episode I - The Phantom Menace",1999],["m",1894,"Star Wars: Episode II - Attack of the Clones",2002],
+  ["m",1895,"Star Wars: Episode III - Revenge of the Sith",2005],["m",12180,"Star Wars: The Clone Wars",2008],
+  ["t",4194,"Star Wars: The Clone Wars",2008],["t",60554,"Star Wars Rebels",2014],["m",140607,"Star Wars: The Force Awakens",2015],
+  ["m",330459,"Rogue One: A Star Wars Story",2016],["m",181808,"Star Wars: The Last Jedi",2017],["m",348350,"Solo: A Star Wars Story",2018],
+  ["t",82856,"The Mandalorian",2019],["m",181812,"Star Wars: The Rise of Skywalker",2019],["t",105971,"Star Wars: The Bad Batch",2021],
+  ["t",115036,"The Book of Boba Fett",2021],["t",92830,"Obi-Wan Kenobi",2022],["t",83867,"Andor",2022],["t",114461,"Ahsoka",2023],
+  ["t",114478,"The Acolyte",2024],["t",202879,"Star Wars: Skeleton Crew",2024],["m",0,"The Mandalorian and Grogu",2026]];
+const CURATED = {
+  mcu:{ name:"Marvel (MCU)", items:MCU, chrono:MCU_CHRONO },
+  sw:{ name:"Star Wars – allt", items:SW, chrono:[20,3,4,6,7,5,15,12,17,18,8,10,0,1,2,13,16,21,22,19,9,11,14] },
+  dceu:{ name:"DC (DCEU 2013–2023)", items:["Man of Steel|2013","Batman v Superman: Dawn of Justice|2016","Suicide Squad|2016","Wonder Woman|2017",
+    "Justice League|2017","Aquaman|2018","Shazam!|2019","Birds of Prey|2020","Wonder Woman 1984|2020","Zack Snyder's Justice League|2021",
+    "The Suicide Squad|2021","t:Peacemaker|2022","Black Adam|2022","Shazam! Fury of the Gods|2023","The Flash|2023","Blue Beetle|2023",
+    "Aquaman and the Lost Kingdom|2023"] },
+  dcu:{ name:"DC Universe (DCU 2024–)", items:["t:Creature Commandos|2024","Superman|2025","Supergirl|2026","t:Lanterns|2026","Clayface|2026"] },
+  trek:{ name:"Star Trek (filmerna)", items:["Star Trek: The Motion Picture|1979","Star Trek II: The Wrath of Khan|1982","Star Trek III: The Search for Spock|1984",
+    "Star Trek IV: The Voyage Home|1986","Star Trek V: The Final Frontier|1989","Star Trek VI: The Undiscovered Country|1991","Star Trek: Generations|1994",
+    "Star Trek: First Contact|1996","Star Trek: Insurrection|1998","Star Trek: Nemesis|2002","Star Trek|2009","Star Trek Into Darkness|2013",
+    "Star Trek Beyond|2016","Star Trek: Section 31|2025"] },
+  xmen:{ name:"X-Men", items:["X-Men|2000","X2|2003","X-Men: The Last Stand|2006","X-Men Origins: Wolverine|2009","X-Men: First Class|2011",
+    "The Wolverine|2013","X-Men: Days of Future Past|2014","Deadpool|2016","X-Men: Apocalypse|2016","Logan|2017","Deadpool 2|2018",
+    "Dark Phoenix|2019","The New Mutants|2020"] },
+  monster:{ name:"MonsterVerse (Godzilla & Kong)", items:["Godzilla|2014","Kong: Skull Island|2017","Godzilla: King of the Monsters|2019",
+    "Godzilla vs. Kong|2021","t:Monarch: Legacy of Monsters|2023","Godzilla x Kong: The New Empire|2024"], chrono:[1,4,0,2,3,5] },
+  conjuring:{ name:"Conjuring-universumet", items:["The Conjuring|2013","Annabelle|2014","The Conjuring 2|2016","Annabelle: Creation|2017",
+    "The Nun|2018","The Curse of La Llorona|2019","Annabelle Comes Home|2019","The Conjuring: The Devil Made Me Do It|2021","The Nun II|2023",
+    "The Conjuring: Last Rites|2025"], chrono:[4,3,8,1,0,6,5,2,7,9] },
+  wizard:{ name:"Harry Potter & Fantastiska vidunder", items:["Harry Potter and the Philosopher's Stone|2001","Harry Potter and the Chamber of Secrets|2002",
+    "Harry Potter and the Prisoner of Azkaban|2004","Harry Potter and the Goblet of Fire|2005","Harry Potter and the Order of the Phoenix|2007",
+    "Harry Potter and the Half-Blood Prince|2009","Harry Potter and the Deathly Hallows: Part 1|2010","Harry Potter and the Deathly Hallows: Part 2|2011",
+    "Fantastic Beasts and Where to Find Them|2016","Fantastic Beasts: The Crimes of Grindelwald|2018","Fantastic Beasts: The Secrets of Dumbledore|2022"],
+    chrono:[8,9,10,0,1,2,3,4,5,6,7] },
+  // IMDb Top 250, plats 1–100 den 1 januari 2026. Listan ändras lite hela tiden; den här är en ögonblicksbild.
+  imdb100:{ name:"IMDb Top 100", ranked:true, items:("The Shawshank Redemption|1994;The Godfather|1972;The Dark Knight|2008;The Godfather Part II|1974;" +
+    "12 Angry Men|1957;The Lord of the Rings: The Return of the King|2003;Schindler's List|1993;The Lord of the Rings: The Fellowship of the Ring|2001;" +
+    "Pulp Fiction|1994;The Good, the Bad and the Ugly|1966;The Lord of the Rings: The Two Towers|2002;Forrest Gump|1994;Fight Club|1999;Inception|2010;" +
+    "The Empire Strikes Back|1980;The Matrix|1999;Goodfellas|1990;Interstellar|2014;One Flew Over the Cuckoo's Nest|1975;Se7en|1995;" +
+    "It's a Wonderful Life|1946;The Silence of the Lambs|1991;Seven Samurai|1954;Saving Private Ryan|1998;The Green Mile|1999;City of God|2002;" +
+    "Life Is Beautiful|1997;Terminator 2: Judgment Day|1991;Star Wars|1977;Back to the Future|1985;Spirited Away|2001;The Pianist|2002;Gladiator|2000;" +
+    "Parasite|2019;Psycho|1960;Grave of the Fireflies|1988;The Lion King|1994;Harakiri|1962;The Departed|2006;Whiplash|2014;The Prestige|2006;" +
+    "American History X|1998;Léon: The Professional|1994;Spider-Man: Across the Spider-Verse|2023;Cinema Paradiso|1988;Casablanca|1942;" +
+    "The Intouchables|2011;The Usual Suspects|1995;Alien|1979;Modern Times|1936;Rear Window|1954;Django Unchained|2012;Once Upon a Time in the West|1968;" +
+    "City Lights|1931;Apocalypse Now|1979;WALL·E|2008;Memento|2000;Dune: Part Two|2024;Raiders of the Lost Ark|1981;Avengers: Infinity War|2018;" +
+    "The Lives of Others|2006;Spider-Man: Into the Spider-Verse|2018;Sunset Boulevard|1950;Witness for the Prosecution|1957;Paths of Glory|1957;" +
+    "The Shining|1980;The Great Dictator|1940;Inglourious Basterds|2009;12th Fail|2023;Aliens|1986;High and Low|1963;The Dark Knight Rises|2012;" +
+    "Coco|2017;Avengers: Endgame|2019;Good Will Hunting|1997;Amadeus|1984;Toy Story|1995;Your Name.|2016;Das Boot|1981;Oldboy|2003;" +
+    "Dr. Strangelove or: How I Learned to Stop Worrying and Love the Bomb|1964;Braveheart|1995;Princess Mononoke|1997;American Beauty|1999;" +
+    "3 Idiots|2009;Capernaum|2018;Joker|2019;Singin' in the Rain|1952;Once Upon a Time in America|1984;Come and See|1985;Requiem for a Dream|2000;" +
+    "Return of the Jedi|1983;Toy Story 3|2010;The Hunt|2012;Ikiru|1952;Incendies|2010;Eternal Sunshine of the Spotless Mind|2004;The Apartment|1960;" +
+    "Lawrence of Arabia|1962;2001: A Space Odyssey|1968").split(";") },
+  // Sight and Sound: kritikernas omröstning 2022 (görs vart tionde år). "=" betyder delad placering.
+  ss100:{ name:"Sight and Sound: Kritikernas topp 100", ranked:true, items:("=1 Jeanne Dielman, 23 quai du Commerce, 1080 Bruxelles|1975;2 Vertigo|1958;" +
+    "3 Citizen Kane|1941;4 Tokyo Story|1953;5 In the Mood for Love|2000;6 2001: A Space Odyssey|1968;7 Beau Travail|1999;8 Mulholland Drive|2001;" +
+    "9 Man with a Movie Camera|1929;10 Singin' in the Rain|1952;11 Sunrise: A Song of Two Humans|1927;12 The Godfather|1972;13 The Rules of the Game|1939;" +
+    "14 Cléo from 5 to 7|1962;15 The Searchers|1956;16 Meshes of the Afternoon|1943;17 Close-Up|1990;18 Persona|1966;19 Apocalypse Now|1979;" +
+    "20 Seven Samurai|1954;=21 Late Spring|1949;=21 The Passion of Joan of Arc|1928;23 Playtime|1967;24 Do the Right Thing|1989;" +
+    "=25 The Night of the Hunter|1955;=25 Au Hasard Balthazar|1966;27 Shoah|1985;28 Daisies|1966;29 Taxi Driver|1976;30 Portrait of a Lady on Fire|2019;" +
+    "=31 Mirror|1975;=31 8½|1963;=31 Psycho|1960;34 L'Atalante|1934;35 Pather Panchali|1955;=36 City Lights|1931;=36 M|1931;=38 Some Like It Hot|1959;" +
+    "=38 Rear Window|1954;=38 Breathless|1960;=41 Bicycle Thieves|1948;=41 Rashomon|1950;=43 Killer of Sheep|1978;=43 Stalker|1979;" +
+    "=45 The Battle of Algiers|1966;=45 North by Northwest|1959;=45 Barry Lyndon|1975;=48 Wanda|1970;=48 Ordet|1955;=50 The 400 Blows|1959;" +
+    "=50 The Piano|1993;=52 Ali: Fear Eats the Soul|1974;=52 News from Home|1977;=54 Blade Runner|1982;=54 Battleship Potemkin|1925;=54 Contempt|1963;" +
+    "=54 Sherlock Jr.|1924;=54 The Apartment|1960;59 Sans Soleil|1983;=60 Moonlight|2016;=60 La Dolce Vita|1960;=60 Daughters of the Dust|1991;" +
+    "=63 Casablanca|1942;=63 Goodfellas|1990;=63 The Third Man|1949;66 Touki Bouki|1973;=67 La Jetée|1962;=67 Andrei Rublev|1966;=67 Metropolis|1927;" +
+    "=67 The Gleaners and I|2000;=67 The Red Shoes|1948;=72 My Neighbor Totoro|1988;=72 Journey to Italy|1954;=72 L'Avventura|1960;=75 Spirited Away|2001;" +
+    "=75 Sansho the Bailiff|1954;=75 Imitation of Life|1959;=78 Modern Times|1936;=78 Sunset Boulevard|1950;=78 Céline and Julie Go Boating|1974;" +
+    "=78 A Brighter Summer Day|1991;=78 Sátántangó|1994;=78 A Matter of Life and Death|1946;=78 Histoire(s) du cinéma|1989;=85 Blue Velvet|1986;" +
+    "=85 The Spirit of the Beehive|1973;=85 Pierrot le Fou|1965;=88 The Shining|1980;=88 Chungking Express|1994;=90 Ugetsu|1953;=90 Yi Yi|2000;" +
+    "=90 The Leopard|1963;=90 The Earrings of Madame de...|1953;=90 Parasite|2019;=95 Get Out|2017;=95 Tropical Malady|2004;=95 A Man Escaped|1956;" +
+    "=95 The General|1926;=95 Black Girl|1966;=95 Once Upon a Time in the West|1968").split(";") },
+};
+// "Titel|år", "t:Titel|år" eller "=21 Titel|år" (topplista med placering) → [typ, id, titel, år, placering]
+function curatedEntry(e, n, ranked){
+  if (Array.isArray(e)) return [e[0], e[1], e[2], e[3], ranked ? String(n + 1) : ""];
+  let s = String(e), rank = ranked ? String(n + 1) : "";
+  const r = s.match(/^(=?\d+) (.*)$/); if (r && ranked){ rank = r[1]; s = r[2]; }
+  const tv = s.startsWith("t:"); if (tv) s = s.slice(2);
+  const [title, yr] = s.split("|");
+  return [tv ? "t" : "m", 0, title, +yr, rank];
+}
+const normTitle = s => String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/&/g, "and").replace(/[^a-z0-9]/g, "");
+// Bästa träffen på namn och år: samma titel (eller originaltitel) först, annars närmast i år.
+async function findTitle(type, title, yr){
+  const y = x => +((x.release_date || x.first_air_date || "").slice(0, 4));
+  const pick = (res, strict) => {
+    const ok = (res || []).filter(x => !strict || Math.abs(y(x) - yr) <= 1);
+    const same = ok.filter(x => [x.title, x.name, x.original_title, x.original_name].some(t => normTitle(t) === normTitle(title)));
+    return (same.length ? same : ok).sort((a, b) => Math.abs(y(a) - yr) - Math.abs(y(b) - yr))[0] || null;
+  };
+  const yk = type === "tv" ? "first_air_date_year" : "year";
+  let s = await tmdbGet(`/search/${type}`, { query:title, language:"sv-SE", [yk]:yr });
+  let x = pick(s.results, false);
+  if (!x){ s = await tmdbGet(`/search/${type}`, { query:title, language:"sv-SE" }); x = pick(s.results, true); }
+  return x;
+}
+// Översiktens grupper. sub visas under namnet tills listan öppnats.
+const ORDER_TOPS = [
+  { key:"imdb100", name:"IMDb Top 100", icon:"🏆", sub:"Publikens favoriter enligt IMDb (1 januari 2026)" },
+  { key:"ss100", name:"Kritikernas topp 100", icon:"🎓", sub:"Sight and Sound, kritikernas omröstning 2022" }];
+const ORDER_UNIVERSES = [
+  { key:"mcu", name:"Marvel (MCU)", icon:"🦸", sub:"Filmer och serier · även kronologiskt" },
+  { key:"sw", name:"Star Wars – allt", icon:"🌌", sub:"Filmer och serier · även kronologiskt" },
+  { key:"wizard", name:"Harry Potter & Fantastiska vidunder", icon:"⚡", sub:"Även kronologiskt" },
+  { key:"dceu", name:"DC (DCEU 2013–2023)", icon:"🦇" },
+  { key:"dcu", name:"DC Universe (DCU 2024–)", icon:"🦸‍♂️" },
+  { key:"xmen", name:"X-Men", icon:"🧬" },
+  { key:"trek", name:"Star Trek (filmerna)", icon:"🖖" },
+  { key:"monster", name:"MonsterVerse (Godzilla & Kong)", icon:"🦍", sub:"Även kronologiskt" },
+  { key:"conjuring", name:"Conjuring-universumet", icon:"👻", sub:"Även kronologiskt" }];
 const ORDER_FEATURED = [
-  { key:"mcu", name:"Marvel (MCU)", icon:"🦸" },
   { key:"c:645", name:"James Bond", icon:"🍸", has:/goldfinger/i, q:"James Bond" },
-  { key:"c:1241", name:"Harry Potter", icon:"⚡", has:/harry potter/i, q:"Harry Potter" },
-  { key:"c:10", name:"Star Wars", icon:"🌌", has:/star wars/i, q:"Star Wars" },
   { key:"c:119", name:"Sagan om ringen", icon:"💍", has:/lord of the rings/i, q:"Lord of the Rings" },
   { key:"c:121938", name:"Hobbit", icon:"🧝", has:/hobbit/i, q:"The Hobbit" },
+  { key:"c:230", name:"Gudfadern", icon:"🌹", has:/godfather/i, q:"The Godfather" },
+  { key:"c:2344", name:"Matrix", icon:"💊", has:/matrix/i, q:"Matrix" },
+  { key:"c:8091", name:"Alien", icon:"👽", has:/alien/i, q:"Alien" },
+  { key:"c:528", name:"Terminator", icon:"🤖", has:/terminator/i, q:"Terminator" },
   { key:"c:87359", name:"Mission: Impossible", icon:"🕶️", has:/mission: impossible/i, q:"Mission: Impossible" },
+  { key:"c:31562", name:"Bourne", icon:"🕵️", has:/bourne/i, q:"Bourne" },
+  { key:"c:1570", name:"Die Hard", icon:"💥", has:/die hard/i, q:"Die Hard" },
   { key:"c:9485", name:"Fast & Furious", icon:"🏎️", has:/fast/i, q:"Fast and the Furious" },
+  { key:"c:8945", name:"Mad Max", icon:"🔥", has:/mad max|fury road/i, q:"Mad Max" },
+  { key:"c:1575", name:"Rocky", icon:"🥊", has:/rocky/i, q:"Rocky" },
   { key:"c:328", name:"Jurassic Park", icon:"🦖", has:/jurassic/i, q:"Jurassic Park" },
   { key:"c:84", name:"Indiana Jones", icon:"🤠", has:/indiana jones/i, q:"Indiana Jones" },
   { key:"c:264", name:"Tillbaka till framtiden", icon:"⏰", has:/back to the future/i, q:"Back to the Future" },
   { key:"c:404609", name:"John Wick", icon:"🐶", has:/john wick/i, q:"John Wick" },
+  { key:"c:304", name:"Ocean's", icon:"🎰", has:/ocean's/i, q:"Ocean's" },
   { key:"c:295", name:"Pirates of the Caribbean", icon:"🏴‍☠️", has:/pirates of the caribbean/i, q:"Pirates of the Caribbean" },
-  { key:"c:10194", name:"Toy Story", icon:"🤠", has:/toy story/i, q:"Toy Story" },
-  { key:"c:131635", name:"Hunger Games", icon:"🏹", has:/hunger games/i, q:"Hunger Games" }];
+  { key:"c:131635", name:"Hunger Games", icon:"🏹", has:/hunger games/i, q:"Hunger Games" },
+  { key:"c:10194", name:"Toy Story", icon:"🧸", has:/toy story/i, q:"Toy Story" },
+  { key:"c:2150", name:"Shrek", icon:"🧅", has:/shrek/i, q:"Shrek" }];
+const ORDER_ALL = [...ORDER_TOPS, ...ORDER_UNIVERSES, ...ORDER_FEATURED];
 const ORDER_DAYS = 7;
 const orderMem = {};
-let orderPinned = (store.get("orderPinned", []) || []).filter(x => x && typeof x.key === "string" && /^(mcu|c:\d+)$/.test(x.key));
-const orderInfo = key => ORDER_FEATURED.find(f => f.key === key);
+const validOrderKey = k => typeof k === "string" && (/^c:\d+$/.test(k) || Object.hasOwn(CURATED, k));
+let orderPinned = (store.get("orderPinned", []) || []).filter(x => x && validOrderKey(x.key));
+const orderInfo = key => ORDER_ALL.find(f => f.key === key);
 const isPinned = key => orderPinned.some(p => p.key === key);
 function pinOrder(key, name, on = true){
   orderPinned = orderPinned.filter(p => p.key !== key);
@@ -3297,26 +3424,27 @@ async function fetchCollection(key){
   return { name: f?.name || String(j.name || "").replace(/\s*[-–]?\s*(samling|collection|samlingen)$/i, "") || "Filmserie",
            items, chrono:null };
 }
-async function fetchCurated(){
-  const items = new Array(MCU.length);
+async function fetchCurated(key){
+  const L = CURATED[key], list = L.items.map((e, n) => curatedEntry(e, n, L.ranked));
+  const items = new Array(list.length);
   let i = 0, failed = 0, lastErr = null;
   const one = async n => {
-    const [t, id, title, yr] = MCU[n], type = t === "t" ? "tv" : "movie";
+    const [t, id, title, yr, rank] = list[n], type = t === "t" ? "tv" : "movie";
     let x = null;
     if (id) x = await tmdbGet(`/${type}/${id}`, { language:"sv-SE" }).catch(() => null);
     const y = d => +(d || "").slice(0, 4);
     if (!x || Math.abs(y(x.release_date || x.first_air_date) - yr) > 1){
       // Nätfel räknas, så att en lista med luckor inte sparas i en vecka.
-      const s = await tmdbGet(`/search/${type}`, { query:title, language:"sv-SE", [type === "tv" ? "first_air_date_year" : "year"]: yr })
-        .catch(e => { failed++; lastErr = e; return null; });
-      x = s?.results?.[0] || null;
+      x = await findTitle(type, title, yr).catch(e => { failed++; lastErr = e; return null; });
+      if (!x && type === "movie" && !failed) x = await findTitle("tv", title, yr).then(r => r && Object.assign(r, { _tv:true })).catch(() => null);
     }
-    items[n] = x ? orderItem(x, type) : null;
+    items[n] = x ? Object.assign(orderItem(x, x._tv ? "tv" : type), rank ? { rank } : {}) : null;
   };
-  await Promise.all(Array.from({ length:6 }, async () => { while (i < MCU.length) await one(i++); }));
+  await Promise.all(Array.from({ length:6 }, async () => { while (i < list.length) await one(i++); }));
   const keep = items.map((it, n) => it ? n : -1).filter(n => n >= 0), pos = new Map(keep.map((n, k) => [n, k]));
-  if (!keep.length) throw lastErr || new Error("Hittade inte filmserien.");
-  return { partial: failed > 0, name:"Marvel (MCU)", items:keep.map(n => items[n]), chrono:MCU_CHRONO.filter(n => pos.has(n)).map(n => pos.get(n)) };
+  if (!keep.length) throw lastErr || new Error("Hittade inte listan.");
+  return { partial: failed > 0, name:L.name, ranked:!!L.ranked, items:keep.map(n => items[n]),
+           chrono: L.chrono ? L.chrono.filter(n => pos.has(n)).map(n => pos.get(n)) : null };
 }
 // Listan sparas en vecka. Tjänsterna slås upp separat (sparas ett dygn).
 // Var titlarna finns nollställs varje gång listan öppnas, så att ändrade Mina tjänster märks direkt
@@ -3330,7 +3458,7 @@ async function orderList(key, force = false){
       const c = !force && await bigCache.get("order|" + key);
       let d = c && Date.now() - c.t < ORDER_DAYS*864e5 ? c.d : null;
       if (!d){
-        d = key === "mcu" ? await fetchCurated() : await fetchCollection(key);
+        d = Object.hasOwn(CURATED, key) ? await fetchCurated(key) : await fetchCollection(key);
         if (!d.partial) bigCache.set("order|" + key, { t:Date.now(), d });
       }
       return d;
@@ -3343,6 +3471,7 @@ async function orderList(key, force = false){
 const isOut = it => !!(it.date && it.date <= dayKey());
 // Premiärordning: utgivna efter datum, kommande sist. Kronologisk: den handplockade ordningen.
 function orderedItems(d, chrono){
+  if (d.ranked) return d.items;   // topplistor: i placeringsordning
   if (chrono && d.chrono) return d.chrono.map(n => d.items[n]).filter(Boolean);
   return [...d.items].sort((a, b) => (isOut(b) - isOut(a)) || (a.date || "9999").localeCompare(b.date || "9999"));
 }
@@ -3353,6 +3482,42 @@ function orderProgress(d, chrono){
   return { seen: out.filter(orderSeen).length, total: out.length, next: out.find(it => !orderSeen(it) && markOf(orderId(it), it) !== "hidden") || null };
 }
 
+// Påbörjade filmserier: vilken TMDB-samling dina sedda och sparade filmer hör till.
+// Svaret sparas per film (bc|movie/123) och slås bara upp en gång. Uppslag som misslyckas hoppas över resten av sessionen.
+const bcMem = {};
+const cleanCollName = n => String(n || "").replace(/\s*[-–]?\s*(samling|collection|samlingen|kollektion)$/i, "").trim();
+let discovering = false;
+async function startedColls(){
+  const movies = Object.entries(marks).filter(([k, m]) => /^movie\/\d+$/.test(k) && (m.status === "seen" || m.status === "want"));
+  const res = new Map(), missing = [];
+  await Promise.all(movies.map(async ([k]) => {
+    if (bcMem[k] === undefined){ const v = await bigCache.get("bc|" + k); if (v) bcMem[k] = v; } }));
+  for (const [k, m] of movies){
+    const c = bcMem[k];
+    if (c === undefined){ missing.push(k); continue; }
+    if (!c?.id) continue;
+    const e = res.get(c.id) || { key:"c:" + c.id, name:c.name, seen:0, want:0 };
+    e[m.status]++; res.set(c.id, e);
+  }
+  return { list:[...res.values()].sort((a, b) => b.seen - a.seen || b.want - a.want), missing };
+}
+async function lookupColls(missing){
+  if (discovering || !missing.length) return false;
+  discovering = true;
+  try{
+    const todo = missing.slice(0, 40);
+    let i = 0;
+    await Promise.all(Array.from({ length:4 }, async () => { while (i < todo.length){ const k = todo[i++];
+      try{
+        const j = await tmdbGet("/" + k, { language:"sv-SE" }), b = j.belongs_to_collection;
+        bcMem[k] = b?.id ? { id:+b.id, name:cleanCollName(b.name) } : { id:0 };
+        bigCache.set("bc|" + k, bcMem[k]);
+      }catch{ bcMem[k] = null; }
+    } }));
+  } finally { discovering = false; }
+  return true;
+}
+
 // Översikten under ⭐ Mina listor → 📚 I ordning
 let orderSeq = 0, orderQuery = "";
 async function renderOrder(){
@@ -3360,32 +3525,57 @@ async function renderOrder(){
   g.dataset.tab = "order"; st.style.display = "none";
   if (!cfg.tmdbKey){ g.innerHTML = ""; st.style.display = ""; st.textContent = "Filmserier i ordning kräver en TMDB-nyckel (⚙︎)."; return; }
   const prog = {}, avail = {};
-  await Promise.all([...orderPinned.map(p => p.key), ...ORDER_FEATURED.map(f => f.key)].map(async k => {
+  const [found] = await Promise.all([startedColls(), ...[...new Set([...orderPinned.map(p => p.key), ...ORDER_ALL.map(f => f.key)])].map(async k => {
     const d = orderMem[k] || (await bigCache.get("order|" + k))?.d;
     if (d){ prog[k] = orderProgress(d, store.get("orderChrono|" + k, false)); avail[k] = await orderAvail(d); }
-  }));
+  })]);
   if (seq !== orderSeq || lists.tab !== "order") return;
   const started = k => isPinned(k) || prog[k]?.seen > 0;
-  const mineKeys = [...new Set([...orderPinned.map(p => p.key), ...ORDER_FEATURED.map(f => f.key).filter(started)])];
+  const mineKeys = [...new Set([...orderPinned.map(p => p.key), ...ORDER_ALL.map(f => f.key).filter(started)])];
   const nameOf = k => orderInfo(k)?.name || orderPinned.find(p => p.key === k)?.name || "Filmserie";
-  const row = k => {
+  const row = (k, extra) => {
     const p = prog[k], f = orderInfo(k);
-    const sub = p ? (p.total && p.seen >= p.total ? `Alla ${p.total} sedda ✓` : `${p.seen} av ${p.total} sedda${p.next ? " · Nästa: " + p.next.show.title : ""}`) : "";
-    return `<button type="button" class="orow" data-order="${esc(k)}"><span class="oico" aria-hidden="true">${f?.icon || "🎞️"}</span>
+    const sub = p ? (p.total && p.seen >= p.total ? `Alla ${p.total} sedda ✓` : `${p.seen} av ${p.total} sedda${p.next ? " · Nästa: " + p.next.show.title : ""}`)
+      : extra || f?.sub || "";
+    return `<button type="button" class="orow" data-order="${esc(k)}" data-name="${esc(nameOf(k) === "Filmserie" && extra ? "" : nameOf(k))}"><span class="oico" aria-hidden="true">${f?.icon || "🎞️"}</span>
       <span class="otxt"><b>${esc(nameOf(k))}</b>${sub ? `<span class="m">${esc(sub)}</span>` : ""}${avail[k] ? `<span class="m oall">✅ ${esc(avail[k])}</span>` : ""}
       ${p?.total ? `<span class="obar"><i style="width:${Math.round(100*p.seen/p.total)}%"></i></span>` : ""}</span><span class="m" aria-hidden="true">›</span></button>`;
   };
+  // Påbörjade serier som inte redan står under Dina serier eller i de andra grupperna.
+  const foundHtml = list => {
+    const rows = list.filter(e => !mineKeys.includes(e.key) && !orderInfo(e.key)).slice(0, 12).map(e => {
+      const txt = [e.seen ? `Du har sett ${e.seen}` : "", e.want ? `${e.want} på Vill se` : ""].filter(Boolean).join(" · ");
+      return `<button type="button" class="orow" data-order="${esc(e.key)}" data-name="${esc(e.name)}"><span class="oico" aria-hidden="true">🎞️</span>
+        <span class="otxt"><b>${esc(e.name || "Filmserie")}</b><span class="m">${esc(txt)}</span></span><span class="m" aria-hidden="true">›</span></button>`;
+    });
+    return rows.length ? `<h3 class="sec">Från dina listor</h3>${rows.join("")}` : "";
+  };
+  const group = (h, arr) => { const r = arr.filter(f => !mineKeys.includes(f.key)); return r.length ? `<h3 class="sec">${h}</h3>${r.map(f => row(f.key)).join("")}` : ""; };
   g.innerHTML = `<div class="orderlist">
-    ${mineKeys.length ? `<h3 class="sec">Dina serier</h3>${mineKeys.map(row).join("")}` : ""}
-    <h3 class="sec">Populära filmserier</h3>${ORDER_FEATURED.filter(f => !mineKeys.includes(f.key)).map(f => row(f.key)).join("")}
+    ${mineKeys.length ? `<h3 class="sec">Dina serier</h3>${mineKeys.map(k => row(k)).join("")}` : ""}
+    <div id="orderFound">${foundHtml(found.list)}</div>
+    ${group("🏆 Topplistor", ORDER_TOPS)}
+    ${group("🌌 Filmuniversum", ORDER_UNIVERSES)}
+    ${group("🎬 Populära filmserier", ORDER_FEATURED)}
     <h3 class="sec">Hitta en annan filmserie</h3>
     <input id="orderQ" type="search" placeholder="T.ex. Alien, Matrix, Shrek…" aria-label="Sök filmserie" value="${esc(orderQuery)}">
     <div id="orderHits"></div>
-    <p class="tip">Filmerna visas i premiärordning. För Marvel kan du också välja kronologisk ordning (ungefär som tidslinjen på Disney+).</p></div>`;
-  g.querySelectorAll("[data-order]").forEach(b => b.onclick = () => openOrder(b.dataset.order));
+    <p class="tip">Filmserierna visas i premiärordning, och för Marvel, Star Wars m.fl. kan du också välja kronologisk ordning (ungefärlig).
+      Topplistorna visas i placeringsordning. Under Från dina listor dyker filmserier upp som du har sett eller vill se filmer ur.</p></div>`;
+  const bind = root => root.querySelectorAll("[data-order]").forEach(b => b.onclick = () => openOrder(b.dataset.order, b.dataset.name || undefined));
+  bind(g);
   let tmr = null;
   $("orderQ").oninput = e => { orderQuery = e.target.value; clearTimeout(tmr); tmr = setTimeout(() => searchOrder(orderQuery), 350); };
   if (orderQuery) searchOrder(orderQuery);
+  // Filmer vars samling inte är känd slås upp i omgångar; bara den delen av sidan ritas om (sökrutan behåller fokus).
+  let missing = found.missing;
+  while (missing.length && await lookupColls(missing)){
+    if (seq !== orderSeq || lists.tab !== "order" || !$("orderFound")) return;
+    const f = await startedColls();
+    if (seq !== orderSeq || !$("orderFound")) return;
+    $("orderFound").innerHTML = foundHtml(f.list); bind($("orderFound"));
+    missing = f.missing;
+  }
 }
 let orderSearchSeq = 0;
 async function searchOrder(q){
@@ -3440,7 +3630,7 @@ async function openOrder(key, name){
       return `<div class="oitem${next ? " next" : ""}${seen ? " seen" : ""}">
         <button type="button" class="oopen" data-oi="${n}">
           ${img ? `<img alt="" loading="lazy" src="${esc(img)}">` : `<span class="oph"></span>`}
-          <span class="otxt"><b>${n + 1}. ${esc(s.title)}</b>
+          <span class="otxt"><b>${esc(it.rank || n + 1)}. ${esc(s.title)}</b>
           <span class="m">${s.showType === "series" ? "Serie" : "Film"}${year(s) ? " · " + year(s) : ""}${next ? ` · <span class="onext">▶ Nästa</span>` : ""}</span>
           <span class="badges">${keys.length ? keys.map(k => `<span class="b ${esc(k)}">${svcLabel(k)}</span>`).join("")
             : `<span class="m">${it.pending ? "Kollar…" : "Inte på dina tjänster"}</span>`}</span></span></button>
@@ -3449,6 +3639,7 @@ async function openOrder(key, name){
     body.innerHTML = `<h2>${esc(orderInfo(key)?.name || d.name)}</h2>
       <div class="m">${out.length} ${out.length === 1 ? "titel" : "titlar"}${p.total ? ` · ${p.seen} av ${p.total} sedda` : ""}</div>
       ${p.total ? `<span class="obar big"><i style="width:${Math.round(100*p.seen/p.total)}%"></i></span>` : ""}
+      ${d.ranked && orderInfo(key)?.sub ? `<div class="m">${esc(orderInfo(key).sub)}</div>` : ""}
       ${d.chrono ? `<div class="wrapchips">${chip("0", !chrono, "Premiärordning")}${chip("1", chrono, "Kronologisk")}</div>` : ""}
       ${allOn ? `<div class="m oall">✅ ${esc(allOn)} – perfekt för en maraton</div>` : ""}
       <div class="actions" style="margin-top:8px">

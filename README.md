@@ -9,7 +9,7 @@ Appen har fyra flikar längst ner: **Nytt**, **Upptäck** (topplistor, kommande,
 - **Sök** titlar och skådespelare.
 - **🎭 Skådespelare och regissörer:** tryck på ett namn i detaljvyn för att se allt hen varit med i, nyast först, med kommande titlar för sig. Tryck ☆ Följ för att få veta när något nytt med hen finns på dina tjänster.
 - **⏱ Längd och ⏰ Hinns före:** visa bara korta, mellanlånga eller långa titlar, eller det som slutar före en vald tid om du startar nu.
-- **📚 Filmserier i ordning** (⭐ Mina listor → 📚 I ordning): James Bond, Marvel m.fl. numrerade i premiärordning (Marvel även kronologiskt), med ✓ för det du sett, ▶ Nästa och var titlarna finns. Sök fram andra filmserier från TMDB. Med parkopplad TV startar 📺 Nästa på TV nästa osedda titel, och ✅ visar serier där allt finns på dina tjänster.
+- **📚 Filmserier och topplistor i ordning** (⭐ Mina listor → 📚 I ordning): IMDb Top 100 och Sight and Sounds kritikerlista i placeringsordning; universum som Marvel, Star Wars, DC och X-Men (flera även kronologiskt); ett 20-tal populära filmserier och sök efter andra. ✓ för det du sett, ▶ Nästa, var titlarna finns, och under *Från dina listor* filmserier som du redan har påbörjat.
 - **📋 Avsnitt** (detaljvyn för en serie): bocka av avsnitt per säsong. Nästa avsnitt visas i detaljvyn och på TV-knappen ("Fortsätt S2 E4 på TV"), och synkas mellan enheter via GitHub. Med en nyckel till Streaming Availability startar TV-knappen just det avsnittet (länkar per avsnitt, ett anrop per serie och dygn). Annars öppnas serien.
 - **⭐ Vill se / ✓ Sett / 🗑 Ta bort** på varje titel (långt tryck ger snabbval).
 - **Liknande titlar** i detaljvyn och **✨ För dig** på startsidan, utifrån det du markerat.
