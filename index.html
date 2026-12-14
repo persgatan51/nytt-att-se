@@ -272,7 +272,7 @@
       </div>
       <div class="scrollrow" id="tipsThemes" role="group" aria-label="Tema"></div>
       <div class="scrollrow" id="tipsGenres" role="group" aria-label="Genre"></div>
-      <div class="scrollrow" id="tipsSort" style="margin-bottom:8px">
+      <div class="scrollrow" id="tipsSort" role="group" aria-label="Sortering" style="margin-bottom:8px">
         <button data-tsort="pop">Populärt</button>
         <button data-tsort="top">Högst betyg</button>
         <button data-tsort="new">Nyast</button>
@@ -677,7 +677,7 @@ async function sa(path, params){
       : left ? "För många anrop på kort tid. Försök igen om en stund."
       : "Streaming Availability tar inte emot fler anrop just nu – dagens gratisanrop kan vara slut, eller så kom för många på en gång. Försök igen om en stund.");
   }
-  if (!r.ok) throw new Error("Streaming Availability svarade "+r.status);
+  if (!r.ok) throw Object.assign(new Error("Streaming Availability svarade "+r.status), { status:r.status });
   return r.json();
 }
 
@@ -1354,10 +1354,18 @@ function tvLink(svc, url, episode = false){
 
 // I TMDB-läget saknas direktlänk. Slå då upp just den titeln i Streaming Availability
 // (ett anrop, bara när man trycker) och spara svaret.
+// Titlar som Streaming Availability inte känner till (404) frågas inte efter igen förrän nästa dygn,
+// så att varje nytt tryck på TV-knappen inte kostar ett eller två gratisanrop i onödan.
+const saUnknown = async tmdbId => { const c = await bigCache.get("sa404|" + tmdbId); return !!(c && Date.now() - c.t < 864e5); };
+async function saShow(tmdbId, params){
+  try{ return await sa("/shows/" + tmdbId, params); }
+  catch(e){ if (e.status === 404) bigCache.set("sa404|" + tmdbId, { t:Date.now() }); throw e; }
+}
 async function lookupDirectLink(svc, tmdbId){
   const cache = store.get("deeplinks", {}), key = svc+"|"+tmdbId;
   if (cache[key]) return cache[key];
-  const show = await sa("/shows/"+tmdbId, { country: COUNTRY });
+  if (await saUnknown(tmdbId)) return null;
+  const show = await saShow(tmdbId, { country: COUNTRY });
   const opt = (show.streamingOptions?.[COUNTRY] || [])
     .find(o => o.service?.id === svc && o.type !== "rent" && o.type !== "buy");
   const link = opt?.videoLink || opt?.link || null;
@@ -1375,7 +1383,8 @@ async function lookupDirectLink(svc, tmdbId){
 async function episodeLinks(tmdbId){
   const c = await bigCache.get("epl|" + tmdbId);
   if (c && Date.now() - c.t < 864e5) return c;
-  const show = await sa("/shows/" + tmdbId, { country:COUNTRY, series_granularity:"episode" });
+  if (await saUnknown(tmdbId)) return { links:{}, counts:{} };
+  const show = await saShow(tmdbId, { country:COUNTRY, series_granularity:"episode" });
   const links = {}, counts = {}, seasons = Array.isArray(show.seasons) ? show.seasons : [];
   const usable = o => o?.service?.id && o.type !== "rent" && o.type !== "buy";
   let idx = 0;
@@ -1861,11 +1870,16 @@ function orderedThemes(d = new Date()){
 }
 // Nyckelordens id slås upp hos TMDB en gång och sparas.
 const kwIds = store.get("kwIds", {});
+// Nyckelord som TMDB inte hade provas igen efter 30 dagar (de kan ha lagts till eller bytt namn).
+const kwMiss = store.get("kwMiss", {});
 async function keywordId(name){
-  if (name in kwIds) return kwIds[name];
+  if (kwIds[name]) return kwIds[name];
+  if (name in kwIds && Date.now() - (kwMiss[name] || 0) < 30*864e5) return null;
   const r = await tmdbGet("/search/keyword", { query:name });
   const hit = (r.results || []).find(k => (k.name||"").toLowerCase() === name) || null;
   kwIds[name] = hit ? hit.id : null; store.set("kwIds", kwIds);
+  if (hit) delete kwMiss[name]; else kwMiss[name] = Date.now();
+  store.set("kwMiss", kwMiss);
   return kwIds[name];
 }
 async function themeKeywords(t){
@@ -1884,7 +1898,7 @@ function drawThemeChips(){
 }
 function drawTipsSelection(){
   document.querySelectorAll("#tipsThemes [data-theme]").forEach(x => { const on = x.dataset.theme === tips.theme; x.classList.toggle("on", on); x.setAttribute("aria-pressed", on); });
-  document.querySelectorAll("#tipsGenres [data-genre]").forEach(x => x.classList.toggle("on", +x.dataset.genre === tips.genre));
+  document.querySelectorAll("#tipsGenres [data-genre]").forEach(x => { const on = +x.dataset.genre === tips.genre; x.classList.toggle("on", on); x.setAttribute("aria-pressed", on); });
   scrollChipsToSelected();
 }
 // Den valda knappen ska synas även när raden är längre än skärmen.
@@ -1901,6 +1915,8 @@ function scrollChipsToSelected(){
 const tipsType = () => state.type === "movie" ? "movie" : state.type === "series" ? "tv" : tips.type;
 async function openTips(){
   if (!cfg.tmdbKey){ $("tipsStatus").textContent = "Tips kräver en TMDB-nyckel under ⚙︎."; return; }
+  // Ett sparat tema som inte finns längre (t.ex. Fotboll, som blev Sport) ska inte hindra årstidens tema.
+  if (tips.theme && !THEMES.some(t => t.key === tips.theme)) tips.theme = null;
   if (!tips.genre && !tips.theme){
     const season = orderedThemes()[0];
     if (season && themeInSeason(season)) tips.theme = season.key;
@@ -1912,13 +1928,13 @@ function closeTips(){ $("tipsView").classList.remove("open"); }
 async function drawTipsChips(){
   $("tipsType").style.display = state.type === "all" ? "" : "none";
   document.querySelectorAll("#tipsType [data-ttype]").forEach(b => b.classList.toggle("on", b.dataset.ttype === tipsType()));
-  document.querySelectorAll("#tipsSort [data-tsort]").forEach(b => b.classList.toggle("on", b.dataset.tsort === tips.sort));
+  document.querySelectorAll("#tipsSort [data-tsort]").forEach(b => { const on = b.dataset.tsort === tips.sort; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); });
   if (tips.theme && !THEMES.some(t => t.key === tips.theme)) tips.theme = null;
   drawThemeChips();
   try{
     const list = await genres(tipsType());
     if (tips.genre && !list.some(g => g.id === tips.genre)) tips.genre = null;
-    $("tipsGenres").innerHTML = `<span class="rowlabel" aria-hidden="true">Genre</span>` + list.map(g => `<button data-genre="${g.id}" class="${g.id===tips.genre?"on":""}">${esc(g.name.charAt(0).toUpperCase()+g.name.slice(1))}</button>`).join("");
+    $("tipsGenres").innerHTML = `<span class="rowlabel" aria-hidden="true">Genre</span>` + list.map(g => `<button data-genre="${g.id}" class="${g.id===tips.genre?"on":""}" aria-pressed="${g.id===tips.genre}">${esc(g.name.charAt(0).toUpperCase()+g.name.slice(1))}</button>`).join("");
     $("tipsGenres").querySelectorAll("[data-genre]").forEach(b => b.onclick = () => {
       tips.genre = tips.genre === +b.dataset.genre ? null : +b.dataset.genre;
       if (tips.genre) tips.theme = null;
@@ -1990,7 +2006,7 @@ document.querySelectorAll("#tipsType [data-ttype]").forEach(b => b.onclick = asy
 });
 document.querySelectorAll("#tipsSort [data-tsort]").forEach(b => b.onclick = () => {
   tips.sort = b.dataset.tsort; store.set("tips", tips);
-  document.querySelectorAll("#tipsSort [data-tsort]").forEach(x => x.classList.toggle("on", x === b));
+  document.querySelectorAll("#tipsSort [data-tsort]").forEach(x => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", x === b); });
   loadTips();
 });
 $("tipsMore").onclick = () => {
@@ -3435,8 +3451,11 @@ async function fetchCurated(key){
     const y = d => +(d || "").slice(0, 4);
     if (!x || Math.abs(y(x.release_date || x.first_air_date) - yr) > 1){
       // Nätfel räknas, så att en lista med luckor inte sparas i en vecka.
-      x = await findTitle(type, title, yr).catch(e => { failed++; lastErr = e; return null; });
-      if (!x && type === "movie" && !failed) x = await findTitle("tv", title, yr).then(r => r && Object.assign(r, { _tv:true })).catch(() => null);
+      // Nätfel räknas per titel, även i reservsökningen bland serier, så att en lucka aldrig sparas i en vecka.
+      let err = null;
+      x = await findTitle(type, title, yr).catch(e => { err = e; return null; });
+      if (!x && !err && type === "movie") x = await findTitle("tv", title, yr).then(r => r && Object.assign(r, { _tv:true })).catch(e => { err = e; return null; });
+      if (err){ failed++; lastErr = err; }
     }
     items[n] = x ? Object.assign(orderItem(x, x._tv ? "tv" : type), rank ? { rank } : {}) : null;
   };
@@ -4327,7 +4346,7 @@ document.addEventListener("visibilitychange", () => {
 if (store.get("pruneDay", "") !== dayKey()){
   store.set("pruneDay", dayKey());
   // Nyhetsflöden (feed4|…) för gamla inställningar tas bort efter en vecka.
-  setTimeout(() => bigCache.prune(["prov|", "recs|", "hh|", "len|", "feed4|", "svl|", "seasons|", "epl|"],
+  setTimeout(() => bigCache.prune(["prov|", "recs|", "hh|", "len|", "feed4|", "svl|", "seasons|", "epl|", "sa404|"],
     (k, v) => !(v && Date.now() - v.t < (/^(len|svl)\|/.test(k) ? 30 : k.startsWith("feed") ? 7 : 2)*864e5)), 5000);
 }
 // Markeringar som synkades in innan cleanItem fanns rensas en gång.

@@ -1,5 +1,16 @@
 [
   {
+    "date": "2026-12-14",
+    "title": "🔧 Rättningar från veckokontrollen",
+    "changes": [
+      "Topplistor och filmuniversum sparas inte längre med en titel som saknas när nätet svajade under hämtningen. Listan hämtas om nästa gång i stället.",
+      "Hade du valt temat Fotboll (som nu heter Sport) väljs årstidens tema automatiskt igen när du öppnar Tips.",
+      "Om ett tema inte hittar något hos TMDB provas det igen efter en tid, i stället för att aldrig fungera.",
+      "En serie som Streaming Availability inte känner till slås bara upp en gång per dygn när du trycker på TV-knappen. Det sparar dina gratisanrop.",
+      "Genre- och sorteringsknapparna i Tips berättar för skärmläsare vilken som är vald."
+    ]
+  },
+  {
     "date": "2026-12-13",
     "title": "🏆 Topplistor och fler filmserier",
     "changes": [

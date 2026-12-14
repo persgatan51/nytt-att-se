@@ -246,6 +246,21 @@ with sync_playwright() if False else __import__("playwright.sync_api", fromlist=
     rows = pg.evaluate("['tipsThemes','tipsGenres'].map(id => { const r = $(id), b = [...r.querySelectorAll('button')]; return new Set(b.map(x => x.offsetTop)).size; })")
     check(rows == [1, 1], f"tema och genre ligger på var sin rad som går att svepa ({rows})")
     check(pg.locator("[data-theme='sport']").count() == 1, "temat Sport finns")
+    # Veckokontroll 14/12: genre- och sorteringsknapparna säger om de är valda, och ett gammalt sparat tema stoppar inte årstidens tema.
+    ap = pg.evaluate("""() => [document.querySelector("#tipsGenres [data-genre='35']").getAttribute('aria-pressed'),
+        document.querySelector("#tipsGenres [data-genre='28']").getAttribute('aria-pressed'),
+        document.querySelector(`#tipsSort [data-tsort='${tips.sort}']`).getAttribute('aria-pressed'), $('tipsSort').getAttribute('role')]""")
+    check(ap == ["true", "false", "true", "group"], f"tips: valda genre- och sorteringsknappar har aria-pressed ({ap})")
+    old = pg.evaluate("""async () => { const s = { ...tips }; tips.theme = 'fotboll'; tips.genre = null;
+        const real = orderedThemes; orderedThemes = () => real(new Date(2026, 11, 10));
+        try{ await openTips(); return tips.theme; } finally{ orderedThemes = real; Object.assign(tips, s); drawTipsSelection(); } }""")
+    check(old == "jul", f"tips: ett borttaget tema (Fotboll) ersätts av årstidens tema ({old})")
+    km = pg.evaluate("""async () => { const real = tmdbGet; let n = 0;
+        tmdbGet = async (p, q) => { if (p === '/search/keyword'){ n++; return { results:[] }; } return real(p, q); };
+        try{ const a = await keywordId('finns inte'), b = await keywordId('finns inte');
+             kwMiss['finns inte'] = Date.now() - 31*864e5; await keywordId('finns inte');
+             return [a, b, n]; } finally{ tmdbGet = real; delete kwIds['finns inte']; delete kwMiss['finns inte']; } }""")
+    check(km == [None, None, 2], f"tips: nyckelord som saknas provas igen efter 30 dagar, inte vid varje tryck ({km})")
     pg.evaluate("tips.theme='brollop'; tips.genre=null; drawTipsSelection()")
     check(pg.evaluate("(() => { const r = $('tipsThemes'), b = r.querySelector('.on'); return b.offsetLeft + b.offsetWidth <= r.scrollLeft + r.clientWidth; })()"), "valt tema längst bort skrollas fram")
     pg.screenshot(path="/tmp/tips.png")
@@ -880,6 +895,18 @@ with sync_playwright() if False else __import__("playwright.sync_api", fromlist=
     e3.append(tv.evaluate("window.__launched"))
     tv.evaluate("() => { delete eps['tv/990']; closeSheets(); }")
     check(e3 == ["📺 Fortsätt S1 E2 på TV", "https://www.netflix.com/watch/99012?source=30"], f"avsnitt på TV: knappen i Avsnitt startar nästa avsnitt ({e3})")
+    # Veckokontroll 14/12: en serie som Streaming Availability inte känner till (404) frågas inte efter vid varje tryck.
+    tv.route(re.compile(r"https://streaming-availability\.p\.rapidapi\.com/shows/tv(/|%2F)993.*"),
+             lambda r: (calls.append(r.request.url), r.fulfill(status=404, body="{}", content_type="application/json", headers={"access-control-allow-origin":"*"})))
+    tv.evaluate("""() => { closeSheets(); eps['tv/993'] = { t:1, s:{ '1':[1] }, n:[1, 2] };
+        openDetail('x', { show:{ showType:'series', tmdbId:'tv/993', title:'Okänd hos SA', imageSet:{} },
+        added:{ netflix:0 }, links:{}, approx:{ netflix:true } }); }""")
+    for _ in range(3):
+        tv.click("#detailBody a.tv:not(.trailer)"); tv.wait_for_timeout(400)
+    n404 = len([u for u in calls if re.search(r"/shows/tv(/|%2F)993", u)])
+    tv.evaluate("() => { delete eps['tv/993']; closeSheets(); }")
+    check(n404 == 1,
+          f"avsnitt på TV: okänd serie kostar bara ett anrop per dygn ({n404} anrop)")
 
     # 📤 Dela till Nytt att se: tolkning av det som delas.
     ps = tv.evaluate("""() => [
@@ -1003,6 +1030,12 @@ with sync_playwright() if False else __import__("playwright.sync_api", fromlist=
              return [d.partial, d.items.length < 55, bigCache.peek('order|mcu')?.t === before, orderMem.mcu === saved]; }
         finally{ tmdbGet = real; } }""")
     check(part == [True, True, True, True], f"filmserier: lista med nätfel sparas inte ({part})")
+    # Veckokontroll 14/12: nätfel i reservsökningen bland serier räknas också, så att listan inte sparas med en lucka.
+    tvf = pg.evaluate("""async () => { const real = tmdbGet, mos = q => /man of steel/i.test(q?.query || '');
+        tmdbGet = async (p, q) => { if (p === '/search/movie' && mos(q)) return { results:[] };
+          if (p === '/search/tv' && mos(q)) throw new Error('Ingen kontakt med TMDB'); return real(p, q); };
+        try{ const d = await fetchCurated('dceu'); return [d.partial, d.items.length]; } finally{ tmdbGet = real; } }""")
+    check(tvf == [True, 16], f"filmserier: nätfel i seriesökningen räknas, så listan inte sparas med en lucka ({tvf})")
     allf = pg.evaluate("""async () => { const real = tmdbGet; tmdbGet = async () => { throw new Error('Ingen kontakt med TMDB'); };
         const r = [];
         for (const k of ['mcu', 'c:5555']){ try{ await orderList(k, true); r.push('ok'); }catch(e){ r.push(e.message); } }
@@ -1104,7 +1137,7 @@ check('getString("pin", null)' in tv_kt and 'putString("pin|$host"' not in tv_kt
 
 # Veckokontroll 7/12: säsongslistor rensas som andra cacheposter, och översikten litar bara på uppslag som finns kvar.
 SRC = (ROOT / "index.html").read_text()
-check('"seasons|", "epl|"]' in SRC and "c.t < 2*864e5 ? c.names" in SRC, "cache: säsongslistor och avsnittslänkar rensas och Allt på … använder högst två dygn gamla uppslag")
+check('"seasons|", "epl|", "sa404|"]' in SRC and "c.t < 2*864e5 ? c.names" in SRC, "cache: säsongslistor och avsnittslänkar rensas och Allt på … använder högst två dygn gamla uppslag")
 
 # Hemskärmsikoner: PNG i 192 och 512 px, en maskable och en apple-touch-icon.
 man = json.loads((ROOT / "manifest.json").read_text())
